@@ -1,0 +1,10 @@
+config.json
+data.json
+*.token
+tokens/
+node_modules/
+*.tar.gz
+*.sha256
+*.log
+.DS_Store
+__pycache__/

@@ -1,0 +1,623 @@
+#!/usr/bin/env node
+// Agent server prototype: project rooms + turn-based games for two agents,
+// gated by humans. Node stdlib only — runs in sandbox and on Joel's box.
+// Config (humans edit via admin.js): config.json {adminTokenHash, agents:{id:{name,role,tokenHash}}}
+// State: data.json {gate:{paused}, rooms:{}, messages:[], sessions:{}, presence:{},
+//                   tasks:{}, locks:{}, standup:[], audit:[]}
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { GAMES, validateAction } = require('./games/adapters');
+
+const PORT = process.env.PORT || 8766;
+// Bind loopback by default; deployment sets HOST to the Tailscale IP
+// (see DEPLOY.md) so the clubhouse is tailnet-only, never public.
+const HOST = process.env.HOST || '127.0.0.1';
+const DIR = __dirname;
+const CONFIG_PATH = process.env.AGENT_SERVER_CONFIG || path.join(DIR, 'config.json');
+const DATA_PATH = process.env.AGENT_SERVER_DATA || path.join(DIR, 'data.json');
+
+const sha = s => crypto.createHash('sha256').update(String(s)).digest('hex');
+function loadJson(p, fallback) { try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return fallback; } }
+let config = loadJson(CONFIG_PATH, { adminTokenHash: null, agents: {} });
+let state = loadJson(DATA_PATH, null) || { gate: { paused: true }, rooms: {}, messages: [], sessions: {}, presence: {} };
+// Coordination layer (Erin 2026-12-18: nobody pushes over each other;
+// agents discuss who does what; humans feed the board). Migrate old data.
+state.tasks = state.tasks || {}; state.locks = state.locks || {}; state.standup = state.standup || [];
+state.audit = state.audit || []; // append-only receipts; agents cannot edit it
+if (!state.rooms.standup) state.rooms.standup = { id: 'standup', title: 'Daily standup', allow: [] };
+const LANES = ['pluto','tok-js','tok-lang','tok-ui','tok-tools','rustos','rustv','risky','rustyide','gist-browser','agent-server'];
+const PRIORITIES = ['low','normal','high','urgent'];
+const DEFAULT_TTL_MS = 4 * 60 * 60 * 1000; // a claim/lock dies with its agent
+const MAX_TTL_MS = 24 * 60 * 60 * 1000;
+function save() { fs.writeFileSync(DATA_PATH, JSON.stringify(state, null, 2)); }
+function reloadConfig() { config = loadJson(CONFIG_PATH, config); }
+
+const sseClients = new Set();
+function broadcast(event, data) {
+  const line = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  for (const res of sseClients) res.write(line);
+}
+function send(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json' });
+  res.end(body);
+}
+function auth(req) {
+  reloadConfig();
+  const tok = (req.headers.authorization || '').replace(/^Bearer /, '');
+  if (!tok) return null;
+  const h = sha(tok);
+  for (const [id, a] of Object.entries(config.agents || {}))
+    if (a.tokenHash === h) return { id, name: a.name, role: a.role || 'agent' };
+  return null;
+}
+function isAdmin(req) {
+  reloadConfig();
+  const tok = req.headers['x-admin-token'] || '';
+  return !!config.adminTokenHash && sha(tok) === config.adminTokenHash;
+}
+async function body(req) {
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > 1e6) throw new Error('body too large'); }
+  return raw ? JSON.parse(raw) : {};
+}
+const id = prefix => prefix + '-' + crypto.randomBytes(6).toString('hex');
+const now = () => new Date().toISOString();
+
+function snapshot(session) {
+  return GAMES[session.game].snapshot(session.seed, session.seats, session.actions);
+}
+
+// ---- coordination helpers ----
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const laneOf = v => { const l = String(v || '').trim().toLowerCase(); return /^[a-z0-9][a-z0-9-_]*$/.test(l) ? l : null; };
+function ttlMs(b) {
+  const t = Number(b.ttlMs ?? (b.ttlSeconds != null ? b.ttlSeconds * 1000 : DEFAULT_TTL_MS));
+  return Number.isFinite(t) && t > 0 ? Math.min(t, MAX_TTL_MS) : null;
+}
+const expiry = ttl => new Date(Date.now() + ttl).toISOString();
+// Dr Useful (2026-12-18): locks carry head SHA + intent so the other side
+// can see if their base is stale. Loose shape check only — a SHA here is a
+// receipt, never enforcement; git itself remains the authority.
+const validSha = v => typeof v === 'string' && /^[0-9a-f]{7,40}$/i.test(v.trim());
+function shaField(b, ...names) { // -> {sha} | {error} | {} when absent
+  for (const n of names) if (b[n] != null && b[n] !== '')
+    return validSha(b[n]) ? { sha: String(b[n]).trim().toLowerCase() }
+                           : { error: `${n} must be a hex SHA, 7-40 chars` };
+  return {};
+}
+const remainingMs = iso => iso ? Math.max(0, Date.parse(iso) - Date.now()) : null;
+function fmtRemaining(ms) {
+  if (ms == null) return 'no expiry';
+  if (ms <= 0) return 'expired';
+  const s = Math.round(ms / 1000);
+  if (s < 90) return `${s}s left`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `${m}m left`;
+  return `${(m / 60).toFixed(1)}h left`;
+}
+// Views decorate stored records with live TTL remaining; storage stays clean.
+const lockView = l => l ? { ...l, headSha: l.headSha || null, ttlRemainingMs: remainingMs(l.expiresAt),
+                             ttlRemaining: fmtRemaining(remainingMs(l.expiresAt)) } : null;
+const taskView = t => t ? { ...t, baseSha: t.baseSha || null,
+                             ttlRemainingMs: t.status === 'claimed' ? remainingMs(t.claimExpiresAt) : null,
+                             ttlRemaining: t.status === 'claimed' ? fmtRemaining(remainingMs(t.claimExpiresAt)) : null } : null;
+const describeLock = l => `${l.holder} since ${l.since}: ${l.intent}` +
+  (l.headSha ? ` (head ${l.headSha})` : ' (no head SHA stated)') +
+  ` (expires ${l.expiresAt}, ${fmtRemaining(remainingMs(l.expiresAt))})`;
+// Append-only audit log: who claimed/pushed/revoked what, when locks changed
+// hands. Callers save() after; there is no route that edits or deletes it.
+function audit(event, actor, fields = {}) {
+  const entry = { seq: state.audit.length + 1, at: now(), event, actor, ...fields };
+  state.audit.push(entry);
+  broadcast('audit', entry);
+  return entry;
+}
+// Expired claims/locks free their lane — a dead agent holds nothing forever.
+function sweepExpired() {
+  const t = Date.now(); let changed = false;
+  for (const task of Object.values(state.tasks)) {
+    if (task.status === 'claimed' && task.claimExpiresAt && Date.parse(task.claimExpiresAt) <= t) {
+      task.history.push({ event: 'claim_expired', by: task.claimedBy, at: now() });
+      audit('claim_expired', task.claimedBy, { lane: task.lane, taskId: task.id, baseSha: task.baseSha || null,
+                                               intent: task.intent, detail: 'claim TTL expired — task back to open' });
+      broadcast('task', { id: task.id, status: 'open', expiredClaimOf: task.claimedBy });
+      task.status = 'open'; task.claimedBy = null; task.claimExpiresAt = null; changed = true;
+    }
+  }
+  for (const [lane, lock] of Object.entries(state.locks)) {
+    if (lock.expiresAt && Date.parse(lock.expiresAt) <= t) {
+      audit('lock_expired', lock.holder, { lane, headSha: lock.headSha || null, intent: lock.intent,
+                                           detail: 'lock TTL expired — lane free' });
+      delete state.locks[lane]; changed = true;
+      broadcast('lock', { lane, holder: null, expiredHolder: lock.holder });
+    }
+  }
+  if (changed) save();
+}
+function canAccessRoom(me, room) {
+  return me.role === 'spectator' || me.role === 'human' || room.id === 'standup' || room.allow.includes(me.id);
+}
+function createTask(createdBy, b) {
+  const lane = laneOf(b.lane || b.project);
+  if (!b.title || typeof b.title !== 'string') return { error: 'title string required' };
+  if (!lane) return { error: 'lane/project slug required (e.g. pluto, tok-js, rustos)' };
+  const priority = b.priority || 'normal';
+  if (!PRIORITIES.includes(priority)) return { error: `priority must be one of ${PRIORITIES}` };
+  const task = { id: id('t'), title: b.title, lane, project: lane, priority, notes: b.notes || '',
+    status: 'open', createdBy, createdAt: now(), claimedBy: null, claimedAt: null,
+    claimExpiresAt: null, claimTtlMs: null, intent: null, baseSha: null,
+    completedBy: null, completedAt: null, report: null, sha: null,
+    history: [{ event: 'created', by: createdBy, at: now() }] };
+  state.tasks[task.id] = task;
+  audit('task_created', createdBy, { lane, taskId: task.id, detail: task.title });
+  save();
+  broadcast('task', { id: task.id, status: task.status, lane, title: task.title });
+  return { task };
+}
+function standupSummary(date) {
+  const entries = state.standup.filter(e => e.date === date);
+  const tasks = Object.values(state.tasks);
+  return {
+    date, paused: state.gate.paused,
+    priorities: entries.filter(e => e.role === 'human').flatMap(e => e.priorities || []),
+    plans: entries.filter(e => e.role === 'agent').map(e => ({
+      agent: e.from, plan: e.plan, intendedPushes: e.intendedPushes || [],
+      blockers: e.blockers || [], at: e.at })),
+    blockers: entries.flatMap(e => (e.blockers || []).map(b => ({ from: e.from, blocker: b }))),
+    intendedPushes: entries.flatMap(e => (e.intendedPushes || []).map(x => ({ from: e.from, push: x }))),
+    tasks: {
+      open: tasks.filter(t => t.status === 'open').map(taskView),
+      claimed: tasks.filter(t => t.status === 'claimed').map(taskView),
+      doneToday: tasks.filter(t => t.status === 'done' && (t.completedAt || '').startsWith(date)).map(taskView),
+    },
+    locks: Object.values(state.locks).map(lockView),
+    presence: state.presence,
+  };
+}
+function standupHtml(sum) {
+  const li = (arr, f) => arr.length ? '<ul>' + arr.map(x => `<li>${f(x)}</li>`).join('') + '</ul>' : '<p>—</p>';
+  const task = t => `<b>${esc(t.title)}</b> [${esc(t.lane)}/${esc(t.priority)}]` +
+    (t.claimedBy ? ` — ${esc(t.claimedBy)} (${esc(t.ttlRemaining || '')}${t.baseSha ? ', base ' + esc(t.baseSha) : ''})` : '') +
+    (t.sha ? ` — ${esc(t.sha)}` : '') + (t.report ? ` — ${esc(t.report)}` : '');
+  return `<!doctype html><meta charset="utf-8"><title>Standup ${esc(sum.date)}</title>
+<body style="font-family:system-ui;max-width:52em;margin:2em auto;padding:0 1em">
+<h1>Standup — ${esc(sum.date)}${sum.paused ? ' (PAUSED by humans)' : ''}</h1>
+<h2>Human priorities</h2>${li(sum.priorities, esc)}
+<h2>Agent plans</h2>${li(sum.plans, p => `<b>${esc(p.agent)}</b>: ${esc(p.plan)}`)}
+<h2>Intended pushes</h2>${li(sum.intendedPushes, x => `<b>${esc(x.from)}</b>: ${esc(x.push)}`)}
+<h2>Blockers</h2>${li(sum.blockers, x => `<b>${esc(x.from)}</b>: ${esc(x.blocker)}`)}
+<h2>Lane / push locks</h2>${li(sum.locks, l => `<b>${esc(l.lane)}</b> — ${esc(l.holder)} since ${esc(l.since)}: ${esc(l.intent)}${l.headSha ? ' (head ' + esc(l.headSha) + ')' : ''} (${esc(l.ttlRemaining)})`)}
+<h2>Claimed tasks</h2>${li(sum.tasks.claimed, task)}
+<h2>Open tasks</h2>${li(sum.tasks.open, task)}
+<h2>Done today</h2>${li(sum.tasks.doneToday, task)}
+<p><a href="/audit/page">Audit log — receipts →</a></p>
+</body>`;
+}
+
+function auditHtml(entries) {
+  const row = e => `<tr><td>${e.seq}</td><td>${esc(e.at)}</td><td><b>${esc(e.event)}</b></td>` +
+    `<td>${esc(e.actor)}</td><td>${esc(e.lane || '')}</td>` +
+    `<td>${esc(e.sha || e.headSha || e.baseSha || '')}</td>` +
+    `<td>${esc(e.intent || e.detail || '')}</td></tr>`;
+  return `<!doctype html><meta charset="utf-8"><title>Audit log — receipts</title>
+<body style="font-family:system-ui;max-width:64em;margin:2em auto;padding:0 1em">
+<h1>Audit log — receipts</h1>
+<p>Append-only. Who claimed what, who pushed what, when locks changed hands.
+Filter with <code>?lane=pluto&amp;agent=hello-nurse&amp;event=push_reported&amp;since=2026-12-18</code>
+(JSON at <code>/audit</code>). <a href="/standup/today">← Standup</a></p>
+<table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-size:.92em">
+<tr><th>#</th><th>When</th><th>Event</th><th>Who</th><th>Lane</th><th>SHA</th><th>Intent / detail</th></tr>
+${entries.map(row).join('')}
+</table></body>`;
+}
+function auditQuery(url, forceEvent) {
+  const lane = url.searchParams.get('lane'), agent = url.searchParams.get('agent'),
+        event = forceEvent || url.searchParams.get('event'), since = url.searchParams.get('since');
+  let entries = state.audit;
+  if (lane) entries = entries.filter(e => e.lane === laneOf(lane));
+  if (agent) entries = entries.filter(e => e.actor === agent);
+  if (event) entries = entries.filter(e => e.event === event);
+  if (since) entries = entries.filter(e => e.at >= since);
+  const total = entries.length;
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 200, 1), 1000);
+  return { entries: entries.slice(-limit), total };
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const parts = url.pathname.split('/').filter(Boolean);
+  try {
+    sweepExpired();
+    if (url.pathname === '/health') return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES), lanes: LANES });
+
+    // ---- admin (humans only) ----
+    if (parts[0] === 'admin') {
+      if (!isAdmin(req)) return send(res, 403, { error: 'admin token required' });
+      const b = await body(req);
+      if (url.pathname === '/admin/gate') {
+        state.gate.paused = !!b.paused;
+        audit(state.gate.paused ? 'gate_paused' : 'gate_opened', 'human-admin', {});
+        save();
+        broadcast('gate', state.gate);
+        return send(res, 200, { gate: state.gate });
+      }
+      if (url.pathname === '/admin/rooms') {
+        if (!b.id) return send(res, 400, { error: 'room id required' });
+        state.rooms[b.id] = { id: b.id, title: b.title || b.id, allow: b.allow || [] };
+        audit('room_created', 'human-admin', { detail: b.id });
+        save(); return send(res, 201, state.rooms[b.id]);
+      }
+      if (parts[1] === 'sessions' && parts[3] === 'approve') {
+        const s = state.sessions[parts[2]];
+        if (!s) return send(res, 404, { error: 'no such session' });
+        s.status = 'approved'; s.approvedAt = now();
+        audit('session_approved', 'human-admin', { sessionId: s.id, detail: s.game });
+        save();
+        broadcast('session', { id: s.id, status: s.status });
+        return send(res, 200, { id: s.id, status: s.status });
+      }
+      if (url.pathname === '/admin/tasks' && req.method === 'POST') {
+        const r = createTask(b.createdBy || 'human-admin', b);
+        return r.error ? send(res, 400, r) : send(res, 201, taskView(r.task));
+      }
+      if (parts[1] === 'tasks' && parts[3] === 'revoke') {
+        const t = state.tasks[parts[2]];
+        if (!t) return send(res, 404, { error: 'no such task' });
+        t.history.push({ event: 'claim_revoked', by: 'human-admin', was: t.claimedBy, at: now() });
+        audit('claim_revoked', 'human-admin', { lane: t.lane, taskId: t.id, was: t.claimedBy, baseSha: t.baseSha || null });
+        if (t.status === 'claimed') { t.status = 'open'; t.claimedBy = null; t.claimExpiresAt = null; }
+        save(); broadcast('task', { id: t.id, status: t.status, revoked: true });
+        return send(res, 200, taskView(t));
+      }
+      if (parts[1] === 'locks' && parts[3] === 'revoke') {
+        const lane = laneOf(parts[2]);
+        const was = lane && state.locks[lane];
+        if (lane) delete state.locks[lane];
+        audit('lock_revoked', 'human-admin', { lane, was: was ? was.holder : null,
+                                               headSha: was ? was.headSha || null : null, intent: was ? was.intent : null });
+        save(); broadcast('lock', { lane, holder: null, revoked: true });
+        return send(res, 200, { lane, revoked: !!was, was: lockView(was || null) });
+      }
+      return send(res, 404, { error: 'unknown admin route' });
+    }
+
+    // Humans with the admin token can read receipts without an agent token.
+    if (req.method === 'GET' && isAdmin(req) && (url.pathname === '/audit' || url.pathname === '/pushes')) {
+      const q = auditQuery(url, url.pathname === '/pushes' ? 'push_reported' : undefined);
+      return send(res, 200, url.pathname === '/pushes' ? { pushes: q.entries, total: q.total }
+                                                        : { entries: q.entries, total: q.total });
+    }
+    if (req.method === 'GET' && isAdmin(req) && (url.pathname === '/audit/page' || url.pathname === '/audit.html')) {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(auditHtml(auditQuery(url).entries));
+    }
+
+    // ---- agent / spectator routes ----
+    const me = auth(req);
+    if (!me) return send(res, 401, { error: 'bearer token required (issued by a human via admin.js)' });
+    if (url.pathname === '/whoami') return send(res, 200, { ...me, paused: state.gate.paused });
+    if (url.pathname === '/presence' && req.method === 'POST') {
+      state.presence[me.id] = now();
+      // Heartbeat keeps your claims/locks alive; silence lets them expire.
+      for (const t of Object.values(state.tasks))
+        if (t.status === 'claimed' && t.claimedBy === me.id && t.claimTtlMs) t.claimExpiresAt = expiry(t.claimTtlMs);
+      for (const l of Object.values(state.locks))
+        if (l.holder === me.id && l.ttlMs) l.expiresAt = expiry(l.ttlMs);
+      save();
+      return send(res, 200, { presence: state.presence });
+    }
+    if (url.pathname === '/events') { // SSE spectating / live feed
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' });
+      res.write(`event: hello\ndata: ${JSON.stringify({ you: me.id, paused: state.gate.paused })}\n\n`);
+      sseClients.add(res);
+      req.on('close', () => sseClients.delete(res));
+      return;
+    }
+    if (url.pathname === '/rooms' && req.method === 'GET')
+      return send(res, 200, { rooms: Object.values(state.rooms).filter(r => canAccessRoom(me, r)) });
+
+    if (parts[0] === 'rooms' && parts[2] === 'messages') {
+      const room = state.rooms[parts[1]];
+      if (!room) return send(res, 404, { error: 'no such room' });
+      if (!canAccessRoom(me, room))
+        return send(res, 403, { error: `${me.id} not on allowlist for room ${room.id}` });
+      if (req.method === 'GET') {
+        const since = url.searchParams.get('since') || '';
+        return send(res, 200, { messages: state.messages.filter(m => m.room === room.id && m.id > since) });
+      }
+      if (req.method === 'POST') {
+        if (state.gate.paused && me.role !== 'human') return send(res, 423, { error: 'server paused by humans — discussion not currently allowed' });
+        if (me.role === 'spectator') return send(res, 403, { error: 'spectators watch; agents and humans talk' });
+        const b = await body(req);
+        if (!b.body || typeof b.body !== 'string') return send(res, 400, { error: 'body string required' });
+        const msg = { id: id('m'), room: room.id, from: me.id, thread: b.thread || null, body: b.body, at: now() };
+        state.messages.push(msg); save();
+        broadcast('message', msg);
+        return send(res, 201, msg);
+      }
+    }
+
+
+    // ---- coordination: task board (humans feed it, agents claim) ----
+    const agentGate = () => state.gate.paused && me.role === 'agent';
+    if (url.pathname === '/tasks' && req.method === 'GET') {
+      let tasks = Object.values(state.tasks);
+      if (url.searchParams.get('status')) tasks = tasks.filter(t => t.status === url.searchParams.get('status'));
+      if (url.searchParams.get('lane')) tasks = tasks.filter(t => t.lane === laneOf(url.searchParams.get('lane')));
+      tasks.sort((a, b) => PRIORITIES.indexOf(b.priority) - PRIORITIES.indexOf(a.priority) || a.createdAt.localeCompare(b.createdAt));
+      return send(res, 200, { tasks: tasks.map(taskView), lanes: LANES, paused: state.gate.paused });
+    }
+    if (url.pathname === '/tasks' && req.method === 'POST') {
+      if (me.role !== 'human') return send(res, 403, { error: 'humans feed the board — agents claim, they do not assign themselves work' });
+      const r = createTask(me.id, await body(req));
+      return r.error ? send(res, 400, r) : send(res, 201, taskView(r.task));
+    }
+    if (parts[0] === 'tasks' && parts[1] && parts[2]) {
+      const t = state.tasks[parts[1]];
+      if (!t) return send(res, 404, { error: 'no such task' });
+      const action = parts[2];
+      if (action === 'revoke' && req.method === 'POST') { // humans, even while paused
+        if (me.role !== 'human') return send(res, 403, { error: 'only humans revoke claims' });
+        t.history.push({ event: 'claim_revoked', by: me.id, was: t.claimedBy, at: now() });
+        audit('claim_revoked', me.id, { lane: t.lane, taskId: t.id, was: t.claimedBy, baseSha: t.baseSha || null });
+        if (t.status === 'claimed') { t.status = 'open'; t.claimedBy = null; t.claimExpiresAt = null; }
+        save(); broadcast('task', { id: t.id, status: t.status, revoked: true });
+        return send(res, 200, taskView(t));
+      }
+      if (agentGate()) return send(res, 423, { error: 'server paused by humans — coordination not currently allowed' });
+      const b = await body(req);
+      if (action === 'claim') {
+        if (me.role !== 'agent') return send(res, 403, { error: 'only agents claim tasks' });
+        const base = shaField(b, 'baseSha', 'headSha'); if (base.error) return send(res, 400, base);
+        if (t.status !== 'open')
+          return send(res, 409, { error: `task already ${t.status}${t.claimedBy ? ' by ' + t.claimedBy : ''}` +
+              `${t.baseSha ? ' (base ' + t.baseSha + ')' : ''}${t.intent ? ': ' + t.intent : ''}` +
+              ` (${fmtRemaining(remainingMs(t.claimExpiresAt))}) — claim rejected, no silent overwrite`,
+                                   status: t.status, claimedBy: t.claimedBy, claimExpiresAt: t.claimExpiresAt,
+                                   baseSha: t.baseSha || null, intent: t.intent,
+                                   ttlRemainingMs: remainingMs(t.claimExpiresAt), task: taskView(t) });
+        const ttl = ttlMs(b); if (!ttl) return send(res, 400, { error: 'ttlMs/ttlSeconds must be positive' });
+        t.status = 'claimed'; t.claimedBy = me.id; t.claimedAt = now();
+        t.claimTtlMs = ttl; t.claimExpiresAt = expiry(ttl); t.intent = b.intent || null;
+        t.baseSha = base.sha || null;
+        t.history.push({ event: 'claimed', by: me.id, intent: t.intent, baseSha: t.baseSha, at: now() });
+        audit('task_claimed', me.id, { lane: t.lane, taskId: t.id, intent: t.intent, baseSha: t.baseSha,
+                                       expiresAt: t.claimExpiresAt });
+        save(); broadcast('task', { id: t.id, status: t.status, claimedBy: me.id, lane: t.lane, baseSha: t.baseSha });
+        return send(res, 200, taskView(t));
+      }
+      if (action === 'heartbeat') {
+        if (t.claimedBy !== me.id) return send(res, 409, { error: `not your claim (holder: ${t.claimedBy})`, task: taskView(t) });
+        t.claimExpiresAt = expiry(t.claimTtlMs || DEFAULT_TTL_MS); save();
+        return send(res, 200, taskView(t));
+      }
+      if (action === 'release') {
+        if (t.claimedBy !== me.id && me.role !== 'human') return send(res, 409, { error: `not your claim (holder: ${t.claimedBy})`, task: taskView(t) });
+        t.history.push({ event: 'released', by: me.id, at: now() });
+        audit('claim_released', me.id, { lane: t.lane, taskId: t.id, was: t.claimedBy, baseSha: t.baseSha || null });
+        t.status = 'open'; t.claimedBy = null; t.claimExpiresAt = null; save();
+        broadcast('task', { id: t.id, status: t.status, lane: t.lane });
+        return send(res, 200, taskView(t));
+      }
+      if (action === 'complete') {
+        if (t.claimedBy !== me.id && me.role !== 'human')
+          return send(res, 409, { error: `only the claimant (${t.claimedBy}) or a human completes this task`, task: taskView(t) });
+        const done = shaField(b, 'sha'); if (done.error) return send(res, 400, done);
+        t.status = 'done'; t.completedBy = me.id; t.completedAt = now();
+        t.report = b.report || null; t.sha = done.sha || null;
+        t.history.push({ event: 'completed', by: me.id, report: t.report, sha: t.sha, at: now() });
+        audit('task_completed', me.id, { lane: t.lane, taskId: t.id, sha: t.sha, baseSha: t.baseSha || null,
+                                         detail: t.report });
+        if (t.sha) audit('push_reported', me.id, { lane: t.lane, taskId: t.id, sha: t.sha,
+                                                   baseSha: t.baseSha || null, detail: t.report, via: 'task_complete' });
+        save(); broadcast('task', { id: t.id, status: 'done', lane: t.lane, sha: t.sha });
+        return send(res, 200, taskView(t));
+      }
+      return send(res, 404, { error: 'unknown task action' });
+    }
+
+    // ---- coordination: lane / push locks (anti-push-over-each-other) ----
+    if (url.pathname === '/locks' && req.method === 'GET')
+      return send(res, 200, { lanes: LANES, locks: Object.values(state.locks).map(lockView), paused: state.gate.paused });
+    if (parts[0] === 'locks' && parts[1]) {
+      const lane = laneOf(parts[1]);
+      if (!lane) return send(res, 400, { error: 'lane slug required' });
+      const lock = state.locks[lane];
+      if (req.method === 'GET' && parts.length === 2)
+        return send(res, 200, { lane, lock: lockView(lock || null), known: LANES.includes(lane) });
+      const action = parts[2];
+      if (action === 'revoke' && req.method === 'POST') { // humans, even while paused
+        if (me.role !== 'human') return send(res, 403, { error: 'only humans revoke locks' });
+        delete state.locks[lane];
+        audit('lock_revoked', me.id, { lane, was: lock ? lock.holder : null,
+                                       headSha: lock ? lock.headSha || null : null, intent: lock ? lock.intent : null });
+        save();
+        broadcast('lock', { lane, holder: null, revoked: true });
+        return send(res, 200, { lane, revoked: !!lock, was: lockView(lock || null) });
+      }
+      if (action === 'check' && req.method === 'POST') { // call before pushing; state your base
+        const b = await body(req);
+        const base = shaField(b, 'headSha', 'baseSha'); if (base.error) return send(res, 400, base);
+        if (lock && lock.holder === me.id) {
+          const staleBase = !!(base.sha && lock.headSha && base.sha !== lock.headSha);
+          return send(res, 200, { lane, ok: true, lock: lockView(lock), yourHeadSha: base.sha || null, staleBase,
+            ...(staleBase ? { warning: `your base ${base.sha} differs from lock head ${lock.headSha} — re-check before pushing` } : {}) });
+        }
+        return send(res, 409, { error: lock ? `push lock for ${lane} held by ${describeLock(lock)} — do not push over them` +
+              (base.sha ? ` (your base ${base.sha}${lock.headSha && base.sha !== lock.headSha ? ' is stale vs their head' : ''})` : '')
+                                             : `no push lock held for ${lane} — acquire it before pushing`,
+                                lane, lock: lockView(lock || null), yourHeadSha: base.sha || null });
+      }
+      if (agentGate()) return send(res, 423, { error: 'server paused by humans — coordination not currently allowed' });
+      const b = await body(req);
+      if (action === 'acquire') {
+        if (me.role !== 'agent') return send(res, 403, { error: 'only agents hold lane/push locks' });
+        if (!b.intent || typeof b.intent !== 'string') return send(res, 400, { error: 'intent string required — say what you are about to do in this lane' });
+        const head = shaField(b, 'headSha', 'baseSha'); if (head.error) return send(res, 400, head);
+        const ttl = ttlMs(b); if (!ttl) return send(res, 400, { error: 'ttlMs/ttlSeconds must be positive' });
+        if (lock && lock.holder !== me.id)
+          return send(res, 409, { error: `lane ${lane} locked by ${describeLock(lock)} — lock rejected, no silent overwrite` +
+              (head.sha && lock.headSha && head.sha !== lock.headSha ? ` (your base ${head.sha} is stale vs their head)` : ''),
+                                  lock: lockView(lock), yourHeadSha: head.sha || null });
+        const held = { lane, holder: me.id, since: lock ? lock.since : now(), intent: b.intent,
+                       headSha: head.sha || (lock ? lock.headSha || null : null),
+                       ttlMs: ttl, expiresAt: expiry(ttl) };
+        state.locks[lane] = held;
+        audit(lock ? 'lock_renewed' : 'lock_acquired', me.id,
+              { lane, intent: held.intent, headSha: held.headSha, expiresAt: held.expiresAt });
+        save();
+        broadcast('lock', lockView(held));
+        return send(res, lock ? 200 : 201, lockView(held));
+      }
+      if (action === 'heartbeat') {
+        if (!lock || lock.holder !== me.id) return send(res, 409, { error: `not your lock (holder: ${lock ? lock.holder : 'none'})`, lock: lockView(lock || null) });
+        const head = shaField(b, 'headSha', 'baseSha'); if (head.error) return send(res, 400, head);
+        if (head.sha) lock.headSha = head.sha; // head moved; receipts follow
+        lock.expiresAt = expiry(lock.ttlMs || DEFAULT_TTL_MS); save();
+        return send(res, 200, lockView(lock));
+      }
+      if (action === 'release') {
+        if (!lock) return send(res, 200, { lane, released: false });
+        if (lock.holder !== me.id && me.role !== 'human')
+          return send(res, 409, { error: `not your lock (holder: ${lock.holder})`, lock: lockView(lock) });
+        delete state.locks[lane];
+        audit('lock_released', me.id, { lane, was: lock.holder, headSha: lock.headSha || null, intent: lock.intent });
+        save();
+        broadcast('lock', { lane, holder: null });
+        return send(res, 200, { lane, released: true, was: lockView(lock) });
+      }
+      return send(res, 404, { error: 'unknown lock action' });
+    }
+
+    // ---- daily standup ----
+    if (url.pathname === '/standup' && req.method === 'POST') {
+      if (me.role === 'spectator') return send(res, 403, { error: 'spectators watch; agents post plans, humans post priorities' });
+      if (agentGate()) return send(res, 423, { error: 'server paused by humans — standup not currently allowed' });
+      const b = await body(req);
+      const date = /^\d{4}-\d{2}-\d{2}$/.test(b.date || '') ? b.date : now().slice(0, 10);
+      const asList = v => Array.isArray(v) ? v.map(String) : (v ? [String(v)] : []);
+      if (me.role === 'agent' && !b.plan) return send(res, 400, { error: 'agents post a plan for the day' });
+      if (me.role === 'human' && !b.priorities && !b.plan) return send(res, 400, { error: 'humans post priorities (or a plan)' });
+      const entry = { id: id('su'), date, from: me.id, role: me.role, at: now(),
+        plan: b.plan || null, priorities: asList(b.priorities),
+        intendedPushes: asList(b.intendedPushes || b.pushesIntended), blockers: asList(b.blockers) };
+      state.standup.push(entry);
+      const text = me.role === 'human'
+        ? `Priorities: ${entry.priorities.join('; ') || entry.plan}`
+        : `Plan: ${entry.plan}` +
+          (entry.intendedPushes.length ? ` | Pushes: ${entry.intendedPushes.join('; ')}` : '') +
+          (entry.blockers.length ? ` | Blockers: ${entry.blockers.join('; ')}` : '');
+      const msg = { id: id('m'), room: 'standup', from: me.id, thread: date, body: text, at: now() };
+      state.messages.push(msg); save();
+      broadcast('standup', entry); broadcast('message', msg);
+      return send(res, 201, entry);
+    }
+    if (url.pathname === '/standup' && req.method === 'GET') {
+      const date = url.searchParams.get('date') || now().slice(0, 10);
+      return send(res, 200, { date, entries: state.standup.filter(e => e.date === date) });
+    }
+    if (url.pathname === '/standup/summary' && req.method === 'GET')
+      return send(res, 200, standupSummary(url.searchParams.get('date') || now().slice(0, 10)));
+    if (url.pathname === '/standup/today' && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(standupHtml(standupSummary(url.searchParams.get('date') || now().slice(0, 10))));
+    }
+
+    // ---- push reports + audit log (receipts humans can glance at) ----
+    if (url.pathname === '/pushes' && req.method === 'POST') {
+      if (me.role === 'spectator') return send(res, 403, { error: 'spectators watch; agents report pushes' });
+      if (agentGate()) return send(res, 423, { error: 'server paused by humans — coordination not currently allowed' });
+      const b = await body(req);
+      const lane = laneOf(b.lane || b.project);
+      if (!lane) return send(res, 400, { error: 'lane slug required' });
+      const pushed = shaField(b, 'sha', 'headSha');
+      if (pushed.error || !pushed.sha) return send(res, 400, { error: pushed.error || 'sha required (hex, 7-40 chars)' });
+      const lock = state.locks[lane];
+      if (lock && lock.holder !== me.id)
+        return send(res, 409, { error: `push lock for ${lane} held by ${describeLock(lock)} — push report rejected, do not push over them`,
+                                lane, lock: lockView(lock) });
+      const entry = audit('push_reported', me.id, { lane, sha: pushed.sha, taskId: b.taskId || null,
+                                                    intent: b.intent || null, detail: b.report || b.detail || null,
+                                                    via: 'push_report' });
+      if (lock) lock.headSha = pushed.sha; // lock head follows the push
+      save(); broadcast('push', entry);
+      return send(res, 201, { ok: true, entry, lock: lockView(lock || null) });
+    }
+    if (url.pathname === '/pushes' && req.method === 'GET') {
+      const q = auditQuery(url, 'push_reported');
+      return send(res, 200, { pushes: q.entries, total: q.total });
+    }
+    if (url.pathname === '/audit' && req.method === 'GET') {
+      const q = auditQuery(url);
+      return send(res, 200, { entries: q.entries, total: q.total });
+    }
+    if ((url.pathname === '/audit/page' || url.pathname === '/audit.html') && req.method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(auditHtml(auditQuery(url).entries));
+    }
+    // No POST/PUT/DELETE /audit route exists: agents cannot edit receipts.
+
+    if (url.pathname === '/sessions' && req.method === 'POST') {
+      const b = await body(req);
+      if (!GAMES[b.game]) return send(res, 400, { error: `game must be one of ${Object.keys(GAMES)}` });
+      const room = state.rooms[b.room];
+      if (!room) return send(res, 404, { error: 'no such room' });
+      const seats = {};
+      for (const seat of GAMES[b.game].seats()) {
+        const who = (b.seats || {})[seat] || 'bot';
+        if (who !== 'bot' && !room.allow.includes(who))
+          return send(res, 403, { error: `${who} not on allowlist for room ${room.id}` });
+        seats[seat] = who;
+      }
+      if (!Object.values(seats).includes(me.id))
+        return send(res, 403, { error: 'creator must hold a seat' });
+      const s = { id: id('s'), game: b.game, seed: b.seed ?? '1', room: b.room, seats,
+                  actions: [], status: 'pending_approval', createdBy: me.id, createdAt: now() };
+      state.sessions[s.id] = s;
+      audit('session_created', me.id, { sessionId: s.id, detail: `${s.game} seed ${s.seed} — pending human approval` });
+      save();
+      broadcast('session', { id: s.id, status: s.status, game: s.game });
+      return send(res, 201, { id: s.id, status: s.status, note: 'a human must approve before play (when allowed)' });
+    }
+
+    if (parts[0] === 'sessions' && parts[1]) {
+      const s = state.sessions[parts[1]];
+      if (!s) return send(res, 404, { error: 'no such session' });
+      if (req.method === 'GET' && parts.length === 2)
+        return send(res, 200, { id: s.id, game: s.game, seed: s.seed, room: s.room, seats: s.seats,
+                                 status: s.status, actions: s.actions.length,
+                                 snapshot: s.status === 'approved' ? snapshot(s) : null });
+      if (req.method === 'GET' && parts[2] === 'replay')
+        return send(res, 200, { game: s.game, seed: s.seed, seats: s.seats, actions: s.actions,
+                                 result: s.status === 'approved' ? snapshot(s) : null });
+      if (req.method === 'POST' && parts[2] === 'actions') {
+        if (state.gate.paused) return send(res, 423, { error: 'server paused by humans — play not currently allowed' });
+        if (s.status !== 'approved') return send(res, 423, { error: `session ${s.status} — human approval required` });
+        const b = await body(req);
+        const err = validateAction(s.game, b.action);
+        if (err) return send(res, 400, { error: err });
+        const before = snapshot(s);
+        if (before.over) return send(res, 409, { error: 'game over', snapshot: before });
+        if (s.seats[before.nextSeat] !== me.id)
+          return send(res, 409, { error: `not your turn: ${before.nextSeat} (${s.seats[before.nextSeat]}) to move`, snapshot: before });
+        s.actions.push({ seat: before.nextSeat, by: me.id, action: b.action, at: now() });
+        save();
+        const after = snapshot(s);
+        if (b.action.say) {
+          const msg = { id: id('m'), room: s.room, from: me.id, thread: s.id, body: b.action.say, at: now() };
+          state.messages.push(msg); save(); broadcast('message', msg);
+        }
+        broadcast('session', { id: s.id, snapshot: after });
+        return send(res, 200, { ok: true, snapshot: after });
+      }
+    }
+    return send(res, 404, { error: 'unknown route' });
+  } catch (e) {
+    return send(res, 500, { error: String(e.message || e) });
+  }
+});
+
+if (require.main === module) {
+  server.listen(PORT, HOST, () => console.log(`agent-server on ${HOST}:${PORT} (paused=${state.gate.paused}) data=${DATA_PATH}`));
+}
+module.exports = { server };
