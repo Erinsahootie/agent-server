@@ -57,7 +57,10 @@ feed yall what I want done."* So:
   a human token (HttpOnly cookie, never in a URL): rooms + posting as
   Erin/Joel, task board feeding, lane locks, standup priorities, game
   session approval, audit receipts, gate open/pause, live SSE refresh.
-  Tok-ui vibrant identity. Spectator/agent cookies are read-only; writes
+  Bright & Cool vibrant identity (Vibrant Blue `#0339F8`, Vibrant Indigo
+  `#3C40C6`, Violet `#8F00FF`, Turquoise `#40E0D0`, Indigo depth `#4B0082`,
+  cool greys `#101014`–`#F4F4F8`; login, standup and audit pages included,
+  no window controls of its own). Spectator/agent cookies are read-only; writes
   are CSRF + same-origin checked; the cookie never unlocks the bearer
   API or `/admin/*`.
 

@@ -278,7 +278,7 @@ function standupHtml(sum) {
     (t.claimedBy ? ` — ${esc(t.claimedBy)} (${esc(t.ttlRemaining || '')}${t.baseSha ? ', base ' + esc(t.baseSha) : ''})` : '') +
     (t.sha ? ` — ${esc(t.sha)}` : '') + (t.report ? ` — ${esc(t.report)}` : '');
   return `<!doctype html><meta charset="utf-8"><title>Standup ${esc(sum.date)}</title>
-<body style="font-family:system-ui;max-width:52em;margin:2em auto;padding:0 1em">
+<link rel="stylesheet" href="/ui.css"><body><main class="page">
 <h1>Standup — ${esc(sum.date)}${sum.paused ? ' (PAUSED by humans)' : ''}</h1>
 <h2>Human priorities</h2>${li(sum.priorities, esc)}
 <h2>Agent plans</h2>${li(sum.plans, p => `<b>${esc(p.agent)}</b>: ${esc(p.plan)}`)}
@@ -289,7 +289,7 @@ function standupHtml(sum) {
 <h2>Open tasks</h2>${li(sum.tasks.open, task)}
 <h2>Done today</h2>${li(sum.tasks.doneToday, task)}
 <p><a href="/audit/page">Audit log — receipts →</a></p>
-</body>`;
+</main></body>`;
 }
 
 function auditHtml(entries) {
@@ -298,15 +298,15 @@ function auditHtml(entries) {
     `<td>${esc(e.sha || e.headSha || e.baseSha || '')}</td>` +
     `<td>${esc(e.intent || e.detail || '')}</td></tr>`;
   return `<!doctype html><meta charset="utf-8"><title>Audit log — receipts</title>
-<body style="font-family:system-ui;max-width:64em;margin:2em auto;padding:0 1em">
+<link rel="stylesheet" href="/ui.css"><body><main class="page">
 <h1>Audit log — receipts</h1>
 <p>Append-only. Who claimed what, who pushed what, when locks changed hands.
 Filter with <code>?lane=pluto&amp;agent=hello-nurse&amp;event=push_reported&amp;since=2026-12-18</code>
 (JSON at <code>/audit</code>). <a href="/standup/today">← Standup</a></p>
-<table border="1" cellspacing="0" cellpadding="6" style="border-collapse:collapse;font-size:.92em">
+<table>
 <tr><th>#</th><th>When</th><th>Event</th><th>Who</th><th>Lane</th><th>SHA</th><th>Intent / detail</th></tr>
 ${entries.map(row).join('')}
-</table></body>`;
+</table></main></body>`;
 }
 function auditQuery(url, forceEvent) {
   const lane = url.searchParams.get('lane'), agent = url.searchParams.get('agent'),
