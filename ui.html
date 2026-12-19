@@ -25,6 +25,7 @@
   <button type="button" data-tab="chat" class="active">Rooms</button>
   <button type="button" data-tab="board">Board</button>
   <button type="button" data-tab="today">Today</button>
+  <button type="button" data-tab="run">Run</button>
   <button type="button" data-tab="receipts">Receipts</button>
 </nav>
 
@@ -56,6 +57,24 @@
   </section>
 
   <aside class="side">
+    <section class="panel run-panel" data-panel="run" aria-label="Run on the box">
+      <div class="panel-head"><h2>Run on the box</h2><span class="muted">erin.sh</span></div>
+      <p class="muted">Pick a repo, pick an action — it runs on Joel's box.
+        GUI actions (pluto run, QEMU boots) open their window on the box screen.
+        One run at a time; every run lands in audit receipts.</p>
+      <label class="run-label">Repo <select id="run-repo"></select></label>
+      <div id="run-actions" class="run-actions"></div>
+      <div class="run-opts">
+        <label><input type="checkbox" id="run-pull"> pull first (ff-only)</label>
+        <label><input type="checkbox" id="run-dry"> dry-run (show only)</label>
+      </div>
+      <div class="run-status-row">
+        <span id="run-status" class="muted">nothing running</span>
+        <button id="run-stop" class="btn danger small" type="button" hidden>Stop</button>
+      </div>
+      <pre id="run-output" class="run-output" aria-live="polite"></pre>
+    </section>
+
     <section class="panel savings-panel" data-panel="today" aria-label="Total tokens saved">
       <div class="panel-head"><h2>Tokens saved</h2><span class="muted">tok tools</span></div>
       <div id="savings"></div>

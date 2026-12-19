@@ -1,0 +1,541 @@
+#!/usr/bin/env bash
+# erin.sh — one script for every repo on Joel's box.
+#
+# Interactive:      ./erin.sh                 pick a repo, it pulls, pick an action
+# Non-interactive:  ./erin.sh <repo> <action> [--pull] [--dry-run] [-- extra args]
+#                   ./erin.sh --list          JSON repo/action table (clubhouse)
+#                   ./erin.sh --help
+#
+# Safety rules baked in:
+#   - never pushes, never deletes
+#   - pull is fast-forward only; dirty tree or diverged branch = refuse + report
+#   - every command is echoed before it runs; --dry-run only echoes
+#   - Ctrl-C stops the current action, nothing is left half-scripted
+#
+# Paths: repos live under $ERIN_WORKSPACE (default /media/infektedpc/1TB/Workspace).
+# gist-browser lives at $ERIN_GIST (default ~/gist) per Erin's setup.
+# Every command below was verified against the repo's README/build scripts
+# on 2026-12-19; see README.md beside this script for the source of each.
+set -u
+
+WORKSPACE="${ERIN_WORKSPACE:-/media/infektedpc/1TB/Workspace}"
+GIST_DIR="${ERIN_GIST:-$HOME/gist}"
+MUSL_BIN="/opt/riscv64-linux-musl-cross/bin"
+KERNEL_IMAGE="$WORKSPACE/riscvlinux/linux/arch/riscv/boot/Image"
+
+# id|relative-dir|label|actions (space separated, first = default-ish order)
+REPOS=(
+  "pluto|pluto|Pluto web browser|pull build run test gate show"
+  "tok-js|tok-js|tok-js JS engine + CLI|pull build run test bench show"
+  "tok-lang|tok-lang|Tok language + tokc compiler|pull hello test selfhost show"
+  "tok-ui|tok-ui|tok-ui UI framework|pull build demo test runtime runtime-riscv show"
+  "tok-native-ide|tok-native-ide|Tok native IDE|pull build run selftest show"
+  "tok-web-ide|tok-web-ide|Tok web IDE|pull build open show"
+  "tok-tools|tok-tools|Tok AI tools (tokpack etc)|pull build test show"
+  "risky|risky-riscv-emulator|risky RISC-V emulator|pull build gui boot-linux boot-rustos test show"
+  "rustv|rustv|RustV pure Rust OS|pull build boot test show"
+  "rustos|rustos|rustos Rust+Linux agentic OS|pull build-launcher boot-launcher build-desktop boot-desktop test show"
+  "rustyide|RustyIDE|RustyIDE Gambas-style IDE|pull build run test show"
+  "gist|@GIST@|gist browser (~/gist)|pull build run test show"
+  "agent-server|agent-server|agent clubhouse server|pull run health status test show"
+  "all|.|All repos (pull everything, ff-only)|pull-all show"
+)
+
+# Clone-if-missing (tok-* may not be on the box yet). Only these known
+# remotes; anything else refuses rather than guessing a URL.
+clone_url() {
+  case "$1" in
+    pluto) echo "https://github.com/infektedpc/pluto.git";;
+    risky) echo "https://github.com/infektedpc/risky-riscv-emulator.git";;
+    rustv) echo "https://github.com/infektedpc/rustv.git";;
+    rustos) echo "https://github.com/infektedpc/rustos.git";;
+    rustyide) echo "https://github.com/infektedpc/RustyIDE.git";;
+    gist) echo "https://github.com/infektedpc/gist-browser.git";;
+    tok-lang) echo "https://github.com/Erinsahootie/tok-lang.git";;
+    tok-js) echo "https://github.com/Erinsahootie/tok-js.git";;
+    tok-ui) echo "https://github.com/Erinsahootie/tok-ui.git";;
+    tok-tools) echo "https://github.com/Erinsahootie/tok-tools.git";;
+    tok-native-ide) echo "https://github.com/Erinsahootie/tok-native-ide.git";;
+    tok-web-ide) echo "https://github.com/Erinsahootie/tok-web-ide.git";;
+    agent-server) echo "https://github.com/Erinsahootie/agent-server.git";;
+    *) return 1;;
+  esac
+}
+
+repo_field() { # id field-index(2=dir 3=label 4=actions)
+  local row
+  for row in "${REPOS[@]}"; do
+    if [ "${row%%|*}" = "$1" ]; then
+      echo "$row" | cut -d'|' -f"$2"
+      return 0
+    fi
+  done
+  return 1
+}
+
+repo_dir() {
+  local rel
+  rel="$(repo_field "$1" 2)" || return 1
+  if [ "$rel" = "@GIST@" ]; then echo "$GIST_DIR"; else echo "$WORKSPACE/$rel"; fi
+}
+
+# ---------------------------------------------------------------- commands
+# Each cmd_<repo>_<action> prints the exact shell lines to run, one per line,
+# already cd'd. The runner echoes each line, then evals it (unless dry-run).
+# Extra args after `--` land in $EXTRA and are appended where noted.
+
+cmd_pluto_build() { cat <<EOF
+cd "$WORKSPACE/pluto"
+cargo build --release -p pluto-browser
+EOF
+}
+cmd_pluto_run() { cat <<EOF
+cd "$WORKSPACE/pluto"
+cargo run --release -p pluto-browser $EXTRA
+EOF
+}
+cmd_pluto_test() { cat <<EOF
+cd "$WORKSPACE/pluto"
+cargo test --workspace $EXTRA
+EOF
+}
+cmd_pluto_gate() { cat <<EOF
+cd "$WORKSPACE/pluto"
+sh scripts/run-gate.sh $EXTRA
+EOF
+}
+
+cmd_tok_js_build() { cat <<EOF
+cd "$WORKSPACE/tok-js"
+sh build.sh
+EOF
+}
+cmd_tok_js_run() { cat <<EOF
+cd "$WORKSPACE/tok-js"
+./tok-js.elf $EXTRA
+EOF
+}
+cmd_tok_js_test() { cat <<EOF
+cd "$WORKSPACE/tok-js"
+python3 tests/run.py
+python3 tests/runtime/run.py
+EOF
+}
+cmd_tok_js_bench() { cat <<EOF
+cd "$WORKSPACE/tok-js"
+python3 bench/run.py
+EOF
+}
+
+cmd_tok_lang_hello() { cat <<EOF
+cd "$WORKSPACE/tok-lang"
+python3 "$WORKSPACE/tok-lang/tokc.py" examples/hello.tok --target x86_64 --elf -o /tmp/tok-hello.elf
+/tmp/tok-hello.elf
+EOF
+}
+cmd_tok_lang_test() { cat <<EOF
+cd "$WORKSPACE/tok-lang"
+python3 tests/run_tests.py
+EOF
+}
+cmd_tok_lang_selfhost() { cat <<EOF
+cd "$WORKSPACE/tok-lang"
+python3 tests/run_selfhost.py
+EOF
+}
+
+cmd_tok_ui_build() { cat <<EOF
+cd "$WORKSPACE/tok-ui"
+bash build.sh
+EOF
+}
+cmd_tok_ui_demo() { cat <<EOF
+cd "$WORKSPACE/tok-ui"
+./tokui demo.tui --html demo.html --scene demo.json --ppm demo.ppm --w 960 --h 640
+EOF
+}
+cmd_tok_ui_test() { cat <<EOF
+cd "$WORKSPACE/tok-ui"
+python3 tests/run_tests.py
+EOF
+}
+cmd_tok_ui_runtime() { cat <<EOF
+cd "$WORKSPACE/tok-ui/runtime"
+bash build.sh
+EOF
+}
+cmd_tok_ui_runtime_riscv() { cat <<EOF
+export PATH="$MUSL_BIN:\$PATH"
+cd "$WORKSPACE/tok-ui/runtime"
+sh build-riscv.sh
+EOF
+}
+
+cmd_tok_native_ide_build() { cat <<EOF
+cd "$WORKSPACE/tok-native-ide"
+sh build.sh
+EOF
+}
+cmd_tok_native_ide_run() { cat <<EOF
+cd "$WORKSPACE/tok-native-ide"
+./tok-ide $EXTRA
+EOF
+}
+cmd_tok_native_ide_selftest() { cat <<EOF
+cd "$WORKSPACE/tok-native-ide"
+./tok-ide --selftest
+EOF
+}
+
+cmd_tok_web_ide_build() { cat <<EOF
+cd "$WORKSPACE/tok-web-ide"
+python3 build.py
+EOF
+}
+cmd_tok_web_ide_open() { cat <<EOF
+cd "$WORKSPACE/tok-web-ide"
+xdg-open index.html
+EOF
+}
+
+cmd_tok_tools_build() { cat <<EOF
+cd "$WORKSPACE/tok-tools"
+sh build.sh
+EOF
+}
+cmd_tok_tools_test() { cat <<EOF
+cd "$WORKSPACE/tok-tools"
+python3 tests/run_tests.py
+EOF
+}
+
+cmd_risky_build() { cat <<EOF
+cd "$WORKSPACE/risky-riscv-emulator"
+cargo build --release
+EOF
+}
+cmd_risky_gui() { cat <<EOF
+cd "$WORKSPACE/risky-riscv-emulator"
+cargo run --release -p rv64-emu-gui
+EOF
+}
+cmd_risky_boot_linux() { cat <<EOF
+cd "$WORKSPACE/risky-riscv-emulator"
+./target/release/rv64-emu --kernel --bootargs "console=ttyS0 root=/dev/vda rw" --disk "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}" --max-instructions 2000000000 "$KERNEL_IMAGE"
+EOF
+}
+cmd_risky_boot_rustos() { cat <<EOF
+cd "$WORKSPACE/risky-riscv-emulator"
+./target/release/rv64-emu --kernel --disk "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}" --max-instructions 2000000000 "\${RISKY_KERNEL:-$WORKSPACE/riscV/rustos-kernel}"
+EOF
+}
+cmd_risky_test() { cat <<EOF
+cd "$WORKSPACE/risky-riscv-emulator"
+cargo test --workspace $EXTRA
+EOF
+}
+
+cmd_rustv_build() { cat <<EOF
+cd "$WORKSPACE/rustv"
+sh scripts/build-ordered.sh
+EOF
+}
+cmd_rustv_boot() { cat <<EOF
+cd "$WORKSPACE/rustv"
+sh run-qemu.sh
+EOF
+}
+cmd_rustv_test() { cat <<EOF
+cd "$WORKSPACE/rustv"
+cargo test --workspace $EXTRA
+EOF
+}
+
+RUSTOS_STATIC='CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER=riscv64-linux-musl-gcc RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target riscv64gc-unknown-linux-musl'
+cmd_rustos_build_launcher() { cat <<EOF
+export PATH="$MUSL_BIN:\$PATH"
+cd "$WORKSPACE/rustos"
+for c in rust-init rust-compositor rust-shell rust-terminal; do echo "== \$c"; (cd \$c && $RUSTOS_STATIC) || break; done; echo BUILD_DONE
+sh rust-initramfs/scripts/new-rootfs.sh /tmp/rustos-rootfs
+cp rust-initramfs/rootfs/etc/rust-init/services-launcher.toml /tmp/rustos-rootfs/etc/rust-init/services.toml
+cp rust-init/target/riscv64gc-unknown-linux-musl/release/rust-init rust-init/target/riscv64gc-unknown-linux-musl/release/rust-seat rust-init/target/riscv64gc-unknown-linux-musl/release/initctl /tmp/rustos-rootfs/bin/
+cp rust-compositor/target/riscv64gc-unknown-linux-musl/release/rust-compositor rust-shell/target/riscv64gc-unknown-linux-musl/release/rust-shell rust-terminal/target/riscv64gc-unknown-linux-musl/release/rust-terminal /tmp/rustos-rootfs/bin/
+sh rust-initramfs/scripts/fetch-busybox.sh --target riscv64 --out /tmp/rustos-rootfs/bin/busybox
+cd rust-initramfs && cargo run --release -- check --rootfs /tmp/rustos-rootfs && cargo run --release -- build --rootfs /tmp/rustos-rootfs --out /tmp/initramfs.cpio && cargo run --release -- list --archive /tmp/initramfs.cpio; echo PACK_DONE
+EOF
+}
+cmd_rustos_boot_launcher() { cat <<EOF
+qemu-system-riscv64 -machine virt -m 512M -kernel "$KERNEL_IMAGE" -initrd /tmp/initramfs.cpio -append "console=ttyS0" -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-mouse-pci -display gtk -serial stdio
+EOF
+}
+cmd_rustos_build_desktop() { cat <<EOF
+export PATH="$MUSL_BIN:\$PATH"
+cd "$WORKSPACE/rustos"
+for c in rust-init rust-services rust-shell-host; do echo "== \$c"; (cd \$c && $RUSTOS_STATIC) || break; done; echo BUILD_DONE
+cd "$WORKSPACE/tok-ui/runtime" && sh build-riscv.sh
+cd "$WORKSPACE/rustos"
+sh rust-initramfs/scripts/new-rootfs.sh /tmp/rustos-rootfs "$WORKSPACE/tok-ui/runtime"
+cp rust-init/target/riscv64gc-unknown-linux-musl/release/rust-init rust-init/target/riscv64gc-unknown-linux-musl/release/rust-seat rust-init/target/riscv64gc-unknown-linux-musl/release/initctl /tmp/rustos-rootfs/bin/
+cp rust-services/target/riscv64gc-unknown-linux-musl/release/rust-services rust-shell-host/target/riscv64gc-unknown-linux-musl/release/rust-shell-host /tmp/rustos-rootfs/bin/
+cp "$WORKSPACE/tok-ui/runtime/tok-ui-runtime" /tmp/rustos-rootfs/bin/tok-ui-runtime
+sh rust-initramfs/scripts/fetch-busybox.sh --target riscv64 --out /tmp/rustos-rootfs/bin/busybox
+cd rust-initramfs && cargo run --release -- check --rootfs /tmp/rustos-rootfs && cargo run --release -- build --rootfs /tmp/rustos-rootfs --out /tmp/initramfs.cpio && cargo run --release -- list --archive /tmp/initramfs.cpio; echo PACK_DONE
+EOF
+}
+cmd_rustos_boot_desktop() { cat <<EOF
+qemu-system-riscv64 -machine virt -m 2G -kernel "$KERNEL_IMAGE" -initrd /tmp/initramfs.cpio -append "console=ttyS0" -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-mouse-pci -display gtk -serial stdio
+EOF
+}
+cmd_rustos_test() { cat <<EOF
+cd "$WORKSPACE/rustos"
+for c in rust-init rust-compositor rust-shell rust-terminal rust-initramfs rust-services rust-shell-host; do echo "== \$c"; (cd \$c && cargo test) || break; done
+EOF
+}
+
+cmd_rustyide_build() { cat <<EOF
+cd "$WORKSPACE/RustyIDE"
+cargo build --release -p rustide
+EOF
+}
+cmd_rustyide_run() { cat <<EOF
+cd "$WORKSPACE/RustyIDE"
+cargo run --release -p rustide $EXTRA
+EOF
+}
+cmd_rustyide_test() { cat <<EOF
+cd "$WORKSPACE/RustyIDE"
+cargo test --workspace $EXTRA
+EOF
+}
+
+cmd_gist_build() { cat <<EOF
+cd "$GIST_DIR"
+mkdir -p build
+wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml build/xdg-shell-client-protocol.h
+wayland-scanner private-code /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml build/xdg-shell-protocol.c
+python3 "$WORKSPACE/tok-lang/tokc.py" main.tok --target x86_64 -o build/browser.s
+clang -I build build/browser.s build/xdg-shell-protocol.c wayland_shm_shim.c curl_shim.c image_shim.c -o build/browser \$(pkg-config --cflags --libs wayland-client xkbcommon libcurl) -lm
+EOF
+}
+cmd_gist_run() { cat <<EOF
+cd "$GIST_DIR"
+./build/browser $EXTRA
+EOF
+}
+cmd_gist_test() { cat <<EOF
+cd "$GIST_DIR"
+python3 "$WORKSPACE/tok-lang/tokc.py" tests/render_harness.tok --target x86_64 --exe -o /tmp/harness && /tmp/harness.elf
+EOF
+}
+
+cmd_agent_server_run() { cat <<EOF
+cd "$WORKSPACE/agent-server"
+node server.js
+EOF
+}
+cmd_agent_server_health() { cat <<EOF
+curl -s http://\$(tailscale ip -4):8766/health; echo
+EOF
+}
+cmd_agent_server_status() { cat <<EOF
+systemctl --user status agent-server --no-pager
+EOF
+}
+cmd_agent_server_test() { cat <<EOF
+cd "$WORKSPACE/agent-server"
+for t in tests/test_*.js; do echo "== \$t"; node --test "\$t" || break; done
+EOF
+}
+
+# ---------------------------------------------------------------- machinery
+
+EXTRA=""
+DRY_RUN=0
+
+fn_name() { echo "cmd_$(echo "$1" | tr '-' '_')_$(echo "$2" | tr '-' '_')"; }
+
+action_commands() { # repo action -> command lines on stdout
+  local fn
+  fn="$(fn_name "$1" "$2")"
+  if declare -F "$fn" >/dev/null; then "$fn"; else return 1; fi
+}
+
+run_action() { # repo action
+  local repo="$1" action="$2" dir line
+  dir="$(repo_dir "$repo")" || { echo "erin.sh: unknown repo '$repo'" >&2; return 2; }
+  if [ "$action" = "show" ]; then
+    local a
+    for a in $(repo_field "$repo" 4); do
+      [ "$a" = "show" ] && continue
+      echo "# $repo $a"
+      if [ "$a" = "pull" ]; then echo "git -C \"$dir\" pull --ff-only"
+      elif [ "$a" = "pull-all" ]; then echo "# ff-only pull of every repo above; dirty/diverged/missing skipped + reported"
+      else action_commands "$repo" "$a"; fi
+      echo
+    done
+    return 0
+  fi
+  if [ "$action" = "pull" ]; then do_pull "$repo"; return $?; fi
+  if [ "$action" = "pull-all" ]; then
+    # Joel has sync-all-repos.sh on the box (unverified here); this is the
+    # safe equivalent: ff-only per repo, dirty/diverged/missing reported
+    # and skipped, never forced. Exit 1 if anything was skipped.
+    local row rid failed=0
+    for row in "${REPOS[@]}"; do
+      rid="${row%%|*}"
+      [ "$rid" = "all" ] && continue
+      echo "== $rid"
+      do_pull "$rid" || failed=1
+    done
+    [ "$failed" -eq 0 ] && echo "erin.sh: pull-all clean" || echo "erin.sh: pull-all done, some repos skipped (see above)" >&2
+    return "$failed"
+  fi
+  if ! action_commands "$repo" "$action" >/dev/null; then
+    echo "erin.sh: repo '$repo' has no action '$action' (have: $(repo_field "$repo" 4))" >&2
+    return 2
+  fi
+  if [ "$DRY_RUN" -eq 0 ] && [ ! -d "$dir" ]; then
+    echo "erin.sh: $dir does not exist — clone it first (see README)" >&2
+    return 1
+  fi
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    echo "+ $line"
+    if [ "$DRY_RUN" -eq 0 ]; then
+      eval "$line" || { echo "erin.sh: command failed (exit $?), stopping" >&2; return 1; }
+    fi
+  done <<EOF2
+$(action_commands "$repo" "$action")
+EOF2
+}
+
+do_pull() { # repo — fast-forward only, refuse dirty/diverged
+  local repo="$1" dir
+  dir="$(repo_dir "$repo")" || return 2
+  echo "+ git -C \"$dir\" pull --ff-only"
+  [ "$DRY_RUN" -eq 1 ] && return 0
+  if [ ! -d "$dir/.git" ]; then
+    local url
+    if [ ! -e "$dir" ] && url="$(clone_url "$repo")"; then
+      echo "+ git clone $url \"$dir\""
+      git clone "$url" "$dir" || return 1
+      echo "erin.sh: $repo cloned at $(git -C "$dir" log --oneline -1)"
+      return 0
+    fi
+    echo "erin.sh: $dir is not a git checkout — not pulling" >&2
+    return 1
+  fi
+  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
+    echo "erin.sh: $repo has uncommitted changes — refusing to pull. Commit/stash first, or just run the action." >&2
+    git -C "$dir" status --short | head -10 >&2
+    return 1
+  fi
+  if ! git -C "$dir" pull --ff-only; then
+    echo "erin.sh: pull refused (diverged or no upstream) — nothing changed." >&2
+    return 1
+  fi
+  echo "erin.sh: $repo now at $(git -C "$dir" log --oneline -1)"
+}
+
+list_json() {
+  local row id dir label actions a first_repo=1 first_action
+  printf '{\n  "workspace": "%s",\n  "repos": [\n' "$WORKSPACE"
+  for row in "${REPOS[@]}"; do
+    id="$(echo "$row" | cut -d'|' -f1)"
+    dir="$(repo_dir "$id")"
+    label="$(repo_field "$id" 3)"
+    actions="$(repo_field "$id" 4)"
+    [ "$first_repo" -eq 1 ] || printf ',\n'
+    first_repo=0
+    printf '    {"id": "%s", "dir": "%s", "label": "%s", "actions": [' "$id" "$dir" "$label"
+    first_action=1
+    for a in $actions; do
+      [ "$first_action" -eq 1 ] || printf ', '
+      first_action=0
+      printf '{"name": "%s", "invoke": "erin.sh %s %s", "dry_run": "erin.sh %s %s --dry-run"}' "$a" "$id" "$a" "$id" "$a"
+    done
+    printf ']}'
+  done
+  printf '\n  ]\n}\n'
+}
+
+usage() {
+  cat <<'EOF'
+erin.sh — one script for every repo on Joel's box
+
+  ./erin.sh                              interactive menu (pick repo -> pull -> pick action)
+  ./erin.sh <repo> <action> [--pull] [--dry-run] [-- extra args...]
+  ./erin.sh <repo> show                  print every command for a repo, run nothing
+  ./erin.sh --list                       JSON repo/action table (for the clubhouse)
+  ./erin.sh --help
+
+Examples:
+  ./erin.sh rustos boot-desktop          boot the mockup desktop in QEMU (2G)
+  ./erin.sh pluto run --pull             pull pluto, then run it
+  ./erin.sh tok-js run -- file.js        run a JS file
+  ./erin.sh risky gui                    risky GUI
+  ./erin.sh gist run -- https://news.ycombinator.com
+
+Never pushes, never deletes. Pull is fast-forward only and refuses
+a dirty tree. Every command echoes before it runs.
+EOF
+}
+
+interactive() {
+  local i=1 row id choice action dir
+  echo "Which repo?"
+  for row in "${REPOS[@]}"; do
+    printf '  %2d) %-16s %s\n' "$i" "$(echo "$row" | cut -d'|' -f1)" "$(echo "$row" | cut -d'|' -f3)"
+    i=$((i + 1))
+  done
+  printf 'Number (q to quit): '
+  read -r choice || return 0
+  [ "$choice" = "q" ] && return 0
+  id="$(printf '%s\n' "${REPOS[@]}" | sed -n "${choice}p" | cut -d'|' -f1)"
+  [ -n "$id" ] || { echo "erin.sh: no repo #$choice" >&2; return 2; }
+  dir="$(repo_dir "$id")"
+  echo "== $id  ($dir)"
+  do_pull "$id" || echo "(pull skipped/refused — continuing to actions anyway)"
+  echo "What do you want to do?"
+  i=1
+  for action in $(repo_field "$id" 4); do
+    printf '  %2d) %s\n' "$i" "$action"
+    i=$((i + 1))
+  done
+  printf 'Number (q to quit): '
+  read -r choice || return 0
+  [ "$choice" = "q" ] && return 0
+  action="$(repo_field "$id" 4 | tr ' ' '\n' | sed -n "${choice}p")"
+  [ -n "$action" ] || { echo "erin.sh: no action #$choice" >&2; return 2; }
+  run_action "$id" "$action"
+}
+
+main() {
+  local repo="" action="" do_pull_first=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --help|-h) usage; return 0 ;;
+      --list) list_json; return 0 ;;
+      --dry-run) DRY_RUN=1; shift ;;
+      --pull) do_pull_first=1; shift ;;
+      --) shift; EXTRA="$*"; break ;;
+      -*) echo "erin.sh: unknown flag $1" >&2; usage >&2; return 2 ;;
+      *)
+        if [ -z "$repo" ]; then repo="$1";
+        elif [ -z "$action" ]; then action="$1";
+        else echo "erin.sh: extra argument '$1' (put run args after --)" >&2; return 2; fi
+        shift ;;
+    esac
+  done
+  if [ -z "$repo" ]; then interactive; return $?; fi
+  if [ -z "$action" ]; then
+    echo "erin.sh: $repo actions: $(repo_field "$repo" 4)" >&2
+    return 2
+  fi
+  if [ "$do_pull_first" -eq 1 ] && [ "$action" != "pull" ]; then
+    do_pull "$repo" || return 1
+  fi
+  run_action "$repo" "$action"
+}
+
+main "$@"

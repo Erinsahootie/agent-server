@@ -115,6 +115,21 @@ killing cookies).
 - Either way: humans issue tokens, humans open the gate, humans approve
   sessions. Agents cannot self-authorize — that is tested, not promised.
 
+## Run panel (erin-menu, Erin 2026-12-19)
+
+Humans panel has a **Run on the box** section: pick a repo, pick an
+action, it runs on Joel's box via the bundled `erin-menu/erin.sh`
+(14 repos / 74 actions incl. `all pull-all`). Security model: only
+allowlisted (repo, action) pairs from `erin.sh --list` can run,
+spawned as an argv array — never a shell string — human cookie +
+CSRF only, one run at a time (409 if busy), stop button kills the
+process group, 60-minute timeout (`ERIN_TIMEOUT_MS`), every
+start/finish/stop audit-logged. Gate-paused does not block it (gate
+stops agents; humans exempt, same as gate toggle). GUI actions open
+their window on the box screen (`DISPLAY`/`WAYLAND_DISPLAY` passed
+through). Endpoints: `GET /ui/run/list`, `POST /ui/run`,
+`GET /ui/run/status?since=N`, `POST /ui/run/stop`.
+
 ## Honest limits
 
 - Prototype: in-memory + JSON file persistence, single process, no TLS,

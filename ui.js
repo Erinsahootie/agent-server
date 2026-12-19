@@ -346,13 +346,79 @@ for (const btn of document.querySelectorAll('.mobile-tabs button')) {
 }
 document.querySelector('[data-tab="chat"]').click();
 
+
+// ---- Run panel (erin-menu): allowlisted repo/action on the box ----
+let runRepos = [], runOffset = 0, runPoll = null, runCanRun = false;
+async function loadRunPanel() {
+  try {
+    const data = await api('/ui/run/list');
+    runRepos = data.repos || []; runCanRun = !!data.canRun;
+    const sel = $('run-repo'); clear(sel);
+    for (const r of runRepos) {
+      const o = el('option', null, `${r.id} — ${r.label}`); o.value = r.id; sel.append(o);
+    }
+    const saved = localStorage.getItem('clubhouse-run-repo');
+    if (saved && runRepos.some(r => r.id === saved)) sel.value = saved;
+    renderRunActions();
+    if (data.run) { runOffset = 0; $('run-output').textContent = ''; pollRun(); }
+  } catch (e) { $('run-status').textContent = e.message; }
+}
+function renderRunActions() {
+  const box = $('run-actions'); clear(box);
+  const repo = runRepos.find(r => r.id === $('run-repo').value);
+  if (!repo) return;
+  for (const a of repo.actions) {
+    const b = el('button', 'btn small' + (a.name === 'show' ? ' ghost' : ''), a.name);
+    b.type = 'button'; b.disabled = !runCanRun;
+    b.title = runCanRun ? a.invoke : 'human sign-in required to run';
+    b.addEventListener('click', () => startRun(repo.id, a.name));
+    box.append(b);
+  }
+}
+async function startRun(repo, action) {
+  try {
+    await api('/ui/run', { method: 'POST', body: { repo, action,
+      pull: $('run-pull').checked, dryRun: $('run-dry').checked } });
+    runOffset = 0; $('run-output').textContent = '';
+    toast(`Running ${repo} ${action} on the box…`);
+    pollRun();
+  } catch (e) { toast(e.message, true); }
+}
+async function pollRun() {
+  clearTimeout(runPoll);
+  try {
+    const d = await api(`/ui/run/status?since=${runOffset}`);
+    if (d.output) {
+      const out = $('run-output');
+      out.textContent += d.output; out.scrollTop = out.scrollHeight;
+    }
+    runOffset = d.offset;
+    const r = d.run;
+    $('run-stop').hidden = !(r && r.status === 'running' && runCanRun);
+    $('run-status').textContent = !r ? 'nothing running'
+      : r.status === 'running' ? `running: ${r.repo} ${r.action} (by ${r.by})`
+      : `${r.repo} ${r.action}: ${r.status}${r.exitCode != null ? ` (exit ${r.exitCode})` : ''}`;
+    if (r && r.status === 'running') runPoll = setTimeout(pollRun, 1000);
+    else if (r) scheduleLoad(); // refresh audit receipts
+  } catch (e) { $('run-status').textContent = e.message; }
+}
+$('run-repo').addEventListener('change', () => {
+  localStorage.setItem('clubhouse-run-repo', $('run-repo').value);
+  renderRunActions();
+});
+$('run-stop').addEventListener('click', async () => {
+  try { await api('/ui/run/stop', { method: 'POST', body: {} }); toast('Stopping run…'); pollRun(); }
+  catch (e) { toast(e.message, true); }
+});
+
 load(false).then(() => {
+  loadRunPanel();
   $('live').textContent = 'live';
   try {
     const es = new EventSource('/ui/events');
     es.onopen = () => { $('live').textContent = 'live · SSE'; };
     es.onerror = () => { $('live').textContent = 'polling'; };
-    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings'])
+    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings', 'run'])
       es.addEventListener(type, scheduleLoad);
   } catch { $('live').textContent = 'polling'; }
   setInterval(() => load(true).catch(() => {}), 15000);

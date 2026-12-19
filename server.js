@@ -5,6 +5,7 @@
 // State: data.json {gate:{paused}, rooms:{}, messages:[], sessions:{}, presence:{},
 //                   tasks:{}, locks:{}, standup:[], audit:[], savings:[], createdAt}
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { spawn, execFile } = require('child_process');
 const { GAMES, validateAction } = require('./games/adapters');
 
 const PORT = process.env.PORT || 8766;
@@ -408,6 +409,87 @@ function auditQuery(url, forceEvent) {
 }
 
 
+
+// ---- erin-menu runner (Erin 2026-12-19: pick repo/action in the humans
+// panel, it runs on the box). Security model: the ONLY thing that can run
+// is one (repo, action) pair from erin.sh --list, spawned as an argv array
+// (never a shell string), human cookie + CSRF only. Gate-paused does not
+// block it: the gate stops agents, humans stay exempt (same as /ui/gate).
+// One run at a time; every start/finish/stop is audit-logged.
+const ERIN_SCRIPT = process.env.ERIN_SCRIPT || path.join(DIR, 'erin-menu', 'erin.sh');
+const ERIN_TIMEOUT_MS = Number(process.env.ERIN_TIMEOUT_MS) || 60 * 60 * 1000;
+let erinListCache = { at: 0, data: null };
+function erinList() {
+  return new Promise((resolve, reject) => {
+    if (erinListCache.data && Date.now() - erinListCache.at < 10000)
+      return resolve(erinListCache.data);
+    execFile('bash', [ERIN_SCRIPT, '--list'], { timeout: 15000, maxBuffer: 1 << 20 },
+      (err, stdout) => {
+        if (err) return reject(new Error(`erin.sh --list failed: ${err.message}`));
+        try {
+          const data = JSON.parse(stdout);
+          erinListCache = { at: Date.now(), data };
+          resolve(data);
+        } catch { reject(new Error('erin.sh --list returned non-JSON')); }
+      });
+  });
+}
+let currentRun = null; // {id, repo, action, by, startedAt, status, exitCode, output, totalBytes, child, timer}
+const runView = r => r ? { id: r.id, repo: r.repo, action: r.action, by: r.by,
+  startedAt: r.startedAt, finishedAt: r.finishedAt || null, status: r.status,
+  exitCode: r.exitCode, pull: !!r.pull, dryRun: !!r.dryRun } : null;
+function finishRun(r, status, exitCode) {
+  if (r.status !== 'running') return;
+  r.status = status; r.exitCode = exitCode; r.finishedAt = now();
+  clearTimeout(r.timer);
+  audit(status === 'killed' ? 'run_stopped' : status === 'timeout' ? 'run_timeout' : 'run_finished',
+        r.by, { detail: `${r.repo} ${r.action}`, exitCode });
+  save(); broadcast('run', runView(r));
+}
+function killRun(r, status) {
+  if (!r || r.status !== 'running') return false;
+  try { process.kill(-r.child.pid, 'SIGTERM'); } catch { try { r.child.kill('SIGTERM'); } catch {} }
+  setTimeout(() => { try { process.kill(-r.child.pid, 'SIGKILL'); } catch {} }, 5000).unref();
+  finishRun(r, status, null);
+  return true;
+}
+async function startRun(me, b) {
+  const repo = String(b.repo || ''), action = String(b.action || '');
+  const list = await erinList();
+  const entry = list.repos.find(r => r.id === repo);
+  if (!entry || !entry.actions.some(a => a.name === action))
+    return { code: 400, error: `not an allowlisted repo/action: ${repo} ${action}` };
+  if (currentRun && currentRun.status === 'running')
+    return { code: 409, error: `already running: ${currentRun.repo} ${currentRun.action} (stop it first)`,
+             run: runView(currentRun) };
+  const args = [ERIN_SCRIPT, repo, action];
+  if (b.pull) args.push('--pull');
+  if (b.dryRun) args.push('--dry-run');
+  const env = { ...process.env,
+    DISPLAY: process.env.DISPLAY || ':0',
+    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}` };
+  if (process.env.WAYLAND_DISPLAY) env.WAYLAND_DISPLAY = process.env.WAYLAND_DISPLAY;
+  const child = spawn('bash', args, { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const r = { id: id('run'), repo, action, by: me.id, startedAt: now(), status: 'running',
+              exitCode: null, pull: !!b.pull, dryRun: !!b.dryRun,
+              output: '', totalBytes: 0, child, timer: null };
+  currentRun = r;
+  const onData = chunk => {
+    const text = chunk.toString('utf8');
+    r.totalBytes += Buffer.byteLength(text);
+    r.output = (r.output + text).slice(-262144); // keep last 256 KiB
+  };
+  child.stdout.on('data', onData); child.stderr.on('data', onData);
+  child.on('error', e => { onData(`spawn failed: ${e.message}\n`); finishRun(r, 'failed', null); });
+  child.on('close', code => finishRun(r, code === 0 ? 'done' : 'failed', code));
+  r.timer = setTimeout(() => { onData(`\n[clubhouse] timeout after ${ERIN_TIMEOUT_MS}ms — killing\n`);
+                                killRun(r, 'timeout'); }, ERIN_TIMEOUT_MS);
+  r.timer.unref();
+  audit('run_started', me.id, { detail: `${repo} ${action}${b.pull ? ' --pull' : ''}${b.dryRun ? ' --dry-run' : ''}` });
+  save(); broadcast('run', runView(r));
+  return { code: 201, run: runView(r) };
+}
+
 // ---- browser UI state / writes (cookie auth, role + CSRF checked) ----
 function uiState(me) {
   const rooms = Object.values(state.rooms).filter(r => canAccessRoom(me, r));
@@ -514,12 +596,37 @@ const server = http.createServer(async (req, res) => {
         req.on('close', () => sseClients.delete(res));
         return;
       }
+      if (url.pathname === '/ui/run/list' && req.method === 'GET') {
+        try { return send(res, 200, { ...(await erinList()), run: runView(currentRun),
+                                      canRun: me.canWrite }); }
+        catch (e) { return send(res, 500, { error: e.message }); }
+      }
+      if (url.pathname === '/ui/run/status' && req.method === 'GET') {
+        const since = Math.max(0, Number(url.searchParams.get('since')) || 0);
+        const r = currentRun;
+        if (!r) return send(res, 200, { run: null, output: '', offset: 0 });
+        const dropped = r.totalBytes - Buffer.byteLength(r.output);
+        const from = Math.max(0, since - dropped);
+        return send(res, 200, { run: runView(r),
+          output: Buffer.from(r.output).slice(from).toString('utf8'),
+          offset: r.totalBytes, truncated: since < dropped });
+      }
       if (req.method !== 'POST') return send(res, 404, { error: 'unknown ui route' });
       if (!me.canWrite)
         return send(res, 403, { error: `${me.role} browser sign-in is read-only — sign in with a human token to write` });
       if (!csrfOk(req, me)) return send(res, 403, { error: 'CSRF check failed — reload the clubhouse page' });
       const b = await uiBody(req);
       if (!b) return send(res, 400, { error: 'JSON body required' });
+      if (url.pathname === '/ui/run') {
+        const r = await startRun(me, b);
+        return send(res, r.code, r.error ? { error: r.error, run: r.run || null } : { run: r.run });
+      }
+      if (url.pathname === '/ui/run/stop') {
+        if (!currentRun || currentRun.status !== 'running')
+          return send(res, 409, { error: 'nothing is running' });
+        killRun(currentRun, 'killed');
+        return send(res, 200, { run: runView(currentRun) });
+      }
       if (url.pathname === '/ui/messages') {
         const room = state.rooms[b.room];
         if (!room) return send(res, 404, { error: 'no such room' });
