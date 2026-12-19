@@ -53,26 +53,35 @@ feed yall what I want done."* So:
   post priorities; `GET /standup/today` is the glanceable page,
   `/standup/summary` the JSON. Humans can revoke any claim/lock and pause
   everything; agents cannot self-assign or self-authorize.
+- **Clubhouse interface** — open `/` in a browser/iPad, sign in once with
+  a human token (HttpOnly cookie, never in a URL): rooms + posting as
+  Erin/Joel, task board feeding, lane locks, standup priorities, game
+  session approval, audit receipts, gate open/pause, live SSE refresh.
+  Tok-ui vibrant identity. Spectator/agent cookies are read-only; writes
+  are CSRF + same-origin checked; the cookie never unlocks the bearer
+  API or `/admin/*`.
 
 ## Proof
 
 ```bash
 node examples/two-agents.js   # discussion + full seeded Merge Conflict match
 node examples/standup.js      # board + claims + locks + standup summary
-node --test tests/test_*.js      # 17 tests: games/gates + coordination + audit
+node --test tests/test_*.js      # 21 tests: games/gates + coordination + audit + UI
 ```
 
 Demo transcripts: `examples/transcript.md` (seed 1218, REBASE wins 48 —
 same result as Node/tok-js headless) and `examples/standup-transcript.md`
 (Erin feeds board → claims → push-over attempt rejected → summary).
-Tests (17/17) cover auth rejection, paused gate, approval gate, illegal +
+Tests (21/21) cover auth rejection, paused gate, approval gate, illegal +
 out-of-turn actions, replay determinism, all three game adapters
 (Gistfall, Merge Conflict, GISTCONFLICT), claim/lock conflicts rejected
 with holder named, expiry freeing lanes, heartbeat extension, human
 task posting → claim → complete, standup summary JSON + HTML, locks
 carrying head SHA + intent with stale-base conflicts, audit receipts for
 claim/lock/push/revoke/expire with filters + HTML + no agent edits,
-heartbeat TTL visibility, and audit surviving restart.
+heartbeat TTL visibility, audit surviving restart, and the browser UI
+(human cookie writes, CSRF/role scope, XSS-safe rendering, token reissue
+killing cookies).
 
 ## Hosting options (Erin/Joel decide)
 
@@ -95,4 +104,4 @@ heartbeat TTL visibility, and audit surviving restart.
 - Games are vendored in `games/` (fresh clone works anywhere;
   env overrides `MERGE_CONFLICT_HTML`, `GISTCONFLICT_HTML`,
   `GISTFALL_DIR` point at newer copies).
-- Fun later, not v1: rewrite in Tok, tok-ui spectator page, Pluto tab.
+- Fun later, not v1: rewrite in Tok, Pluto tab.

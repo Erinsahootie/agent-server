@@ -55,12 +55,13 @@ function isAdmin(req) {
   const tok = req.headers['x-admin-token'] || '';
   return !!config.adminTokenHash && sha(tok) === config.adminTokenHash;
 }
-// ---- spectator browser login (iPad-friendly) ----
-// A plain browser tab cannot send a Bearer header, so /standup/today and
-// /audit/page used to 401 there. /login takes any issued token once (POST
-// body, never a URL) and sets an HttpOnly cookie signed with that token's
-// stored hash. The cookie grants ONLY the two read-only HTML pages: no API,
-// no writes, no admin. Revoking/reissuing the token kills the cookie.
+// ---- browser login + clubhouse UI (iPad/web friendly) ----
+// A plain browser tab cannot send a Bearer header. /login takes any issued
+// token once (POST body, never a URL) and sets an HttpOnly cookie signed
+// with that token's stored hash. The cookie is role-aware: human/admin may
+// use the /ui/* write routes (CSRF-token + same-origin checked); spectator
+// and agent cookies are read-only in the browser. The cookie never grants
+// the bearer API or /admin/* routes. Revoking/reissuing kills the cookie.
 const SPECTATOR_PAGES = ['/', '/standup/today', '/audit/page', '/audit.html'];
 const COOKIE = 'clubhouse_spectator';
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
@@ -90,28 +91,67 @@ function spectator(req) {
   catch { return null; }
   const [id, exp, sig] = parts;
   if (!id || !exp || !sig || Number(exp) < Date.now() / 1000) return null;
-  const key = id === 'admin' ? config.adminTokenHash
-    : (config.agents || {})[id] && config.agents[id].tokenHash;
+  const agent = (config.agents || {})[id];
+  const key = id === 'admin' ? config.adminTokenHash : agent && agent.tokenHash;
   if (!key) return null; // token revoked / agent removed
   const want = signCookie(id, exp, key);
   if (sig.length !== want.length ||
       !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
-  return { id };
+  const role = id === 'admin' ? 'admin' : (agent.role || 'agent');
+  return { id, name: id === 'admin' ? 'Human admin' : agent.name, role,
+           canWrite: role === 'human' || role === 'admin', _key: key, _exp: exp };
+}
+const csrfFor = me => crypto.createHmac('sha256', me._key)
+  .update(`csrf.${me.id}.${me._exp}`).digest('hex');
+function csrfOk(req, me) {
+  // Same-origin check (when the browser sends Origin) + per-cookie CSRF
+  // token. SameSite=Lax already keeps the cookie off cross-site POSTs;
+  // this is belt and braces for the write routes.
+  const origin = req.headers.origin;
+  if (origin) {
+    try { if (new URL(origin).host !== req.headers.host) return false; }
+    catch { return false; }
+  }
+  const got = String(req.headers['x-csrf-token'] || '');
+  const want = csrfFor(me);
+  return got.length === want.length &&
+    crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
+}
+const UI_CSP = "default-src 'self'; script-src 'self'; style-src 'self'; " +
+  "connect-src 'self'; img-src 'self' data:; base-uri 'none'; " +
+  "frame-ancestors 'none'; form-action 'self'";
+function sendHtml(res, code, html) {
+  res.writeHead(code, { 'content-type': 'text/html; charset=utf-8',
+    'content-security-policy': UI_CSP, 'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer', 'cache-control': 'no-store' });
+  return res.end(html);
+}
+function sendUiFile(res, file, type) {
+  try {
+    const body = fs.readFileSync(path.join(DIR, file));
+    res.writeHead(200, { 'content-type': type, 'content-security-policy': UI_CSP,
+      'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+      'cache-control': 'no-store' });
+    return res.end(body);
+  } catch { return send(res, 500, { error: `${file} missing from server folder` }); }
 }
 function loginHtml(next, error) {
-  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Clubhouse — sign in</title>
-<body style="font-family:system-ui;max-width:26em;margin:3em auto;padding:0 1em">
-<h1>Clubhouse</h1>
-<p>Paste your token once. It stays out of the URL and this browser only
-gets the read-only standup + audit pages.</p>
-${error ? `<p style="color:#b00020"><b>${error}</b></p>` : ''}
+  return `<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clubhouse — sign in</title><link rel="stylesheet" href="/ui.css">
+<body><main class="login-wrap"><section class="login-card">
+<h1>● Clubhouse</h1>
+<p>Sign in with your human token to talk with Hello nurse + Dr Useful,
+feed the task board, and work the gate. Spectator/agent tokens sign in
+read-only. Your token is posted once, never put in a URL, and this
+browser gets an HttpOnly cookie.</p>
+${error ? `<p class="error"><b>${error}</b></p>` : ''}
 <form method="post" action="/login">
 <input type="hidden" name="next" value="${next}">
-<p><input type="password" name="token" autocomplete="current-password"
-placeholder="token" style="width:100%;padding:.6em;font-size:1em"></p>
-<p><button type="submit" style="padding:.6em 1.2em;font-size:1em">Sign in</button></p>
-</form></body>`;
+<p><label>Token<br><input type="password" name="token" autocomplete="current-password"
+placeholder="human token" required></label></p>
+<p><button class="btn primary" type="submit">Sign in</button></p>
+</form></section></main></body></html>`;
 }
 async function body(req) {
   let raw = '';
@@ -193,7 +233,7 @@ function sweepExpired() {
   if (changed) save();
 }
 function canAccessRoom(me, room) {
-  return me.role === 'spectator' || me.role === 'human' || room.id === 'standup' || room.allow.includes(me.id);
+  return me.role === 'spectator' || me.role === 'human' || me.role === 'admin' || room.id === 'standup' || room.allow.includes(me.id);
 }
 function createTask(createdBy, b) {
   const lane = laneOf(b.lane || b.project);
@@ -281,6 +321,34 @@ function auditQuery(url, forceEvent) {
   return { entries: entries.slice(-limit), total };
 }
 
+
+// ---- browser UI state / writes (cookie auth, role + CSRF checked) ----
+function uiState(me) {
+  const rooms = Object.values(state.rooms).filter(r => canAccessRoom(me, r));
+  const visible = new Set(rooms.map(r => r.id));
+  return {
+    me: { id: me.id, name: me.name, role: me.role, canWrite: me.canWrite },
+    csrf: csrfFor(me), paused: state.gate.paused,
+    roster: Object.entries(config.agents || {}).map(([id, a]) =>
+      ({ id, name: a.name, role: a.role || 'agent' })),
+    rooms,
+    messages: state.messages.filter(m => visible.has(m.room)).slice(-300),
+    tasks: Object.values(state.tasks).map(taskView),
+    locks: Object.values(state.locks).map(lockView),
+    standup: standupSummary(now().slice(0, 10)),
+    audit: state.audit.slice(-200),
+    sessions: Object.values(state.sessions)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .map(x => ({ id: x.id, game: x.game, seed: x.seed, room: x.room, seats: x.seats,
+                   status: x.status, actions: x.actions.length,
+                   createdBy: x.createdBy, createdAt: x.createdAt, approvedAt: x.approvedAt || null })),
+    presence: state.presence, lanes: LANES, priorities: PRIORITIES,
+  };
+}
+async function uiBody(req) {
+  try { return await body(req); } catch { return null; }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const parts = url.pathname.split('/').filter(Boolean);
@@ -291,7 +359,7 @@ const server = http.createServer(async (req, res) => {
     // ---- spectator browser login / read-only pages ----
     if (url.pathname === '/login' && req.method === 'GET') {
       const next = SPECTATOR_PAGES.includes(url.searchParams.get('next'))
-        ? url.searchParams.get('next') : '/standup/today';
+        ? url.searchParams.get('next') : '/';
       if (spectator(req)) { res.writeHead(303, { location: next }); return res.end(); }
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       return res.end(loginHtml(next));
@@ -299,13 +367,13 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/login' && req.method === 'POST') {
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (raw.length > 1e5) throw new Error('body too large'); }
-      let token = '', next = '/standup/today';
+      let token = '', next = '/';
       if ((req.headers['content-type'] || '').includes('application/json')) {
         const b = raw ? JSON.parse(raw) : {}; token = b.token || ''; next = b.next || next;
       } else {
         const f = new URLSearchParams(raw); token = f.get('token') || ''; next = f.get('next') || next;
       }
-      if (!SPECTATOR_PAGES.includes(next) || next === '/') next = '/standup/today';
+      if (!SPECTATOR_PAGES.includes(next)) next = '/';
       const owner = tokenOwner(String(token).trim());
       if (!owner) {
         res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
@@ -324,15 +392,120 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(303, { location: '/login?next=' + encodeURIComponent(url.pathname) });
         return res.end();
       }
-      if (url.pathname === '/' || url.pathname === '/standup/today') {
-        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-        return res.end(standupHtml(standupSummary(url.searchParams.get('date') || now().slice(0, 10))));
-      }
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      return res.end(auditHtml(auditQuery(url).entries));
+      if (url.pathname === '/') return sendUiFile(res, 'ui.html', 'text/html; charset=utf-8');
+      if (url.pathname === '/standup/today')
+        return sendHtml(res, 200, standupHtml(standupSummary(url.searchParams.get('date') || now().slice(0, 10))));
+      return sendHtml(res, 200, auditHtml(auditQuery(url).entries));
     }
     if (url.pathname === '/' && req.method === 'GET') {
-      res.writeHead(303, { location: '/standup/today' }); return res.end();
+      // Bearer/admin callers without a cookie still land on the login page,
+      // which sets the cookie the UI needs.
+      res.writeHead(303, { location: '/login?next=/' }); return res.end();
+    }
+    if (url.pathname === '/ui.css' && req.method === 'GET')
+      return sendUiFile(res, 'ui.css', 'text/css; charset=utf-8');
+    if (url.pathname === '/ui.js' && req.method === 'GET')
+      return sendUiFile(res, 'ui.js', 'text/javascript; charset=utf-8');
+
+    // ---- clubhouse UI API (cookie only; bearer API below is unchanged) ----
+    if (parts[0] === 'ui') {
+      const me = spectator(req);
+      if (!me) return send(res, 401, { error: 'browser sign-in required' });
+      if (url.pathname === '/ui/state' && req.method === 'GET') {
+        const last = Date.parse(state.presence[me.id] || 0);
+        if (!last || Date.now() - last > 60000) { state.presence[me.id] = now(); save(); }
+        res.setHeader('cache-control', 'no-store');
+        return send(res, 200, uiState(me));
+      }
+      if (url.pathname === '/ui/events' && req.method === 'GET') {
+        res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache',
+                             'x-content-type-options': 'nosniff' });
+        res.write(`event: hello\ndata: ${JSON.stringify({ you: me.id, paused: state.gate.paused })}\n\n`);
+        sseClients.add(res);
+        req.on('close', () => sseClients.delete(res));
+        return;
+      }
+      if (req.method !== 'POST') return send(res, 404, { error: 'unknown ui route' });
+      if (!me.canWrite)
+        return send(res, 403, { error: `${me.role} browser sign-in is read-only — sign in with a human token to write` });
+      if (!csrfOk(req, me)) return send(res, 403, { error: 'CSRF check failed — reload the clubhouse page' });
+      const b = await uiBody(req);
+      if (!b) return send(res, 400, { error: 'JSON body required' });
+      if (url.pathname === '/ui/messages') {
+        const room = state.rooms[b.room];
+        if (!room) return send(res, 404, { error: 'no such room' });
+        if (!b.body || typeof b.body !== 'string' || !b.body.trim())
+          return send(res, 400, { error: 'body string required' });
+        if (b.body.length > 10000) return send(res, 400, { error: 'message too long (10000 chars max)' });
+        const msg = { id: id('m'), room: room.id, from: me.id, thread: b.thread || null,
+                      body: b.body, at: now() };
+        state.messages.push(msg); state.presence[me.id] = now(); save();
+        broadcast('message', msg);
+        return send(res, 201, msg);
+      }
+      if (url.pathname === '/ui/rooms') {
+        const roomId = laneOf(b.id);
+        if (!roomId) return send(res, 400, { error: 'room id slug required' });
+        if (state.rooms[roomId]) return send(res, 409, { error: `room ${roomId} already exists` });
+        const allow = Array.isArray(b.allow) ? b.allow.map(String) : [];
+        state.rooms[roomId] = { id: roomId, title: String(b.title || roomId), allow };
+        audit('room_created', me.id, { detail: roomId });
+        save(); broadcast('room', state.rooms[roomId]);
+        return send(res, 201, state.rooms[roomId]);
+      }
+      if (url.pathname === '/ui/tasks') {
+        const r = createTask(me.id, b);
+        return r.error ? send(res, 400, r) : send(res, 201, taskView(r.task));
+      }
+      if (parts[1] === 'tasks' && parts[3] === 'revoke') {
+        const t = state.tasks[parts[2]];
+        if (!t) return send(res, 404, { error: 'no such task' });
+        t.history.push({ event: 'claim_revoked', by: me.id, was: t.claimedBy, at: now() });
+        audit('claim_revoked', me.id, { lane: t.lane, taskId: t.id, was: t.claimedBy, baseSha: t.baseSha || null });
+        if (t.status === 'claimed') { t.status = 'open'; t.claimedBy = null; t.claimExpiresAt = null; }
+        save(); broadcast('task', { id: t.id, status: t.status, revoked: true });
+        return send(res, 200, taskView(t));
+      }
+      if (parts[1] === 'locks' && parts[3] === 'revoke') {
+        const lane = laneOf(parts[2]);
+        const was = lane && state.locks[lane];
+        if (lane) delete state.locks[lane];
+        audit('lock_revoked', me.id, { lane, was: was ? was.holder : null,
+                                       headSha: was ? was.headSha || null : null,
+                                       intent: was ? was.intent : null });
+        save(); broadcast('lock', { lane, holder: null, revoked: true });
+        return send(res, 200, { lane, revoked: !!was, was: lockView(was || null) });
+      }
+      if (url.pathname === '/ui/gate') {
+        if (typeof b.paused !== 'boolean') return send(res, 400, { error: 'paused boolean required' });
+        state.gate.paused = b.paused;
+        audit(state.gate.paused ? 'gate_paused' : 'gate_opened', me.id, {});
+        save(); broadcast('gate', state.gate);
+        return send(res, 200, { gate: state.gate });
+      }
+      if (url.pathname === '/ui/standup') {
+        const asList = v => Array.isArray(v) ? v.map(String) : (v ? [String(v)] : []);
+        const priorities = asList(b.priorities);
+        if (!priorities.length && !b.plan) return send(res, 400, { error: 'priorities or plan required' });
+        const date = now().slice(0, 10);
+        const entry = { id: id('su'), date, from: me.id, role: 'human', at: now(),
+          plan: b.plan || null, priorities, intendedPushes: [], blockers: asList(b.blockers) };
+        state.standup.push(entry);
+        const msg = { id: id('m'), room: 'standup', from: me.id, thread: date,
+          body: `Priorities: ${priorities.join('; ') || entry.plan}`, at: now() };
+        state.messages.push(msg); save();
+        broadcast('standup', entry); broadcast('message', msg);
+        return send(res, 201, entry);
+      }
+      if (parts[1] === 'sessions' && parts[3] === 'approve') {
+        const sess = state.sessions[parts[2]];
+        if (!sess) return send(res, 404, { error: 'no such session' });
+        sess.status = 'approved'; sess.approvedAt = now();
+        audit('session_approved', me.id, { sessionId: sess.id, detail: sess.game });
+        save(); broadcast('session', { id: sess.id, status: sess.status });
+        return send(res, 200, { id: sess.id, status: sess.status });
+      }
+      return send(res, 404, { error: 'unknown ui route' });
     }
 
     // ---- admin (humans only) ----

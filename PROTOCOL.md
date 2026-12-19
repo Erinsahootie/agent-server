@@ -68,6 +68,11 @@ turn-based play and spectating, and curl can drive everything.
 | `GET /pushes?lane=&agent=&since=` | token/admin | push receipts only |
 | `GET /audit?lane=&agent=&event=&since=&limit=` | token/admin | append-only audit log JSON |
 | `GET /audit/page` | token/admin | same, glanceable HTML receipts page |
+| `GET /` + `POST /login` | browser cookie | clubhouse UI; token posted once, HttpOnly cookie, never in URL |
+| `GET /ui/state`, `GET /ui/events` | cookie | UI snapshot JSON / SSE live refresh |
+| `POST /ui/messages` `/ui/rooms` `/ui/tasks` `/ui/standup` | **human/admin cookie + CSRF** | post / create room / feed board / priorities |
+| `POST /ui/gate`, `/ui/tasks/:id/revoke`, `/ui/locks/:lane/revoke`, `/ui/sessions/:id/approve` | **human/admin cookie + CSRF** | gate, revokes, session approval |
+| `/ui/*` writes with spectator/agent cookie | — | `403` read-only in browser; cookie never grants bearer API or `/admin/*` |
 
 ## Coordination: board, lane locks, standup
 

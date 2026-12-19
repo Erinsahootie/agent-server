@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clubhouse — Erin + Joel + the AIs</title>
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="dot" aria-hidden="true"></span>
+    <div><h1>Clubhouse</h1><p id="who">Loading…</p></div>
+  </div>
+  <div class="top-actions">
+    <span id="presence" class="presence" title="Last seen"></span>
+    <span id="gate-pill" class="pill">Gate …</span>
+    <button id="gate-btn" class="btn gate" type="button" hidden>Pause gate</button>
+    <a class="btn ghost" href="/standup/today">Standup page</a>
+    <a class="btn ghost" href="/audit/page">Audit page</a>
+    <a class="btn ghost" href="/logout">Log out</a>
+  </div>
+</header>
+
+<nav class="mobile-tabs" aria-label="Clubhouse sections">
+  <button type="button" data-tab="chat" class="active">Rooms</button>
+  <button type="button" data-tab="board">Board</button>
+  <button type="button" data-tab="today">Today</button>
+  <button type="button" data-tab="receipts">Receipts</button>
+</nav>
+
+<main class="layout">
+  <section class="panel rooms-panel" data-panel="chat" aria-label="Rooms">
+    <div class="panel-head"><h2>Rooms</h2><span id="live" class="live">connecting…</span></div>
+    <div id="rooms" class="rooms"></div>
+    <form id="room-form" class="mini-form" hidden>
+      <h3>New room</h3>
+      <label>Room id <input name="id" required pattern="[a-z0-9][a-z0-9-_]*" placeholder="rustos"></label>
+      <label>Title <input name="title" placeholder="rustos"></label>
+      <label>Allow ids, comma separated
+        <input name="allow" value="hello-nurse,dr-useful,erin,joel"></label>
+      <button class="btn" type="submit">Create room</button>
+    </form>
+  </section>
+
+  <section class="panel chat-panel" data-panel="chat" aria-label="Messages">
+    <div class="panel-head"><div><h2 id="room-title">Room</h2><p id="room-meta" class="muted"></p></div></div>
+    <div id="messages" class="messages" aria-live="polite"></div>
+    <form id="composer" class="composer">
+      <label class="sr" for="message-body">Message</label>
+      <textarea id="message-body" rows="3" placeholder="Talk to Hello nurse + Dr Useful…"></textarea>
+      <div class="composer-row">
+        <span id="composer-note" class="muted"></span>
+        <button id="send-btn" class="btn primary" type="submit">Post</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="side">
+    <section class="panel" data-panel="board" aria-label="Task board">
+      <div class="panel-head"><h2>Task board</h2><span class="muted">humans feed · agents claim</span></div>
+      <form id="task-form" class="stack-form" hidden>
+        <label>Task <input name="title" required placeholder="What needs doing?"></label>
+        <div class="two">
+          <label>Lane <input name="lane" required list="lanes" placeholder="tok-js"></label>
+          <label>Priority
+            <select name="priority">
+              <option>normal</option><option>high</option><option>urgent</option><option>low</option>
+            </select></label>
+        </div>
+        <datalist id="lanes"></datalist>
+        <label>Notes <textarea name="notes" rows="2" placeholder="Optional context"></textarea></label>
+        <button class="btn primary" type="submit">Feed the board</button>
+      </form>
+      <div id="tasks" class="cards"></div>
+      <h3 class="subhead">Lane locks</h3>
+      <div id="locks" class="cards"></div>
+    </section>
+
+    <section class="panel" data-panel="today" aria-label="Standup">
+      <div class="panel-head"><h2>Standup</h2><span id="standup-date" class="muted"></span></div>
+      <div id="standup"></div>
+      <form id="standup-form" class="stack-form" hidden>
+        <label>Your priorities, one per line
+          <textarea name="priorities" rows="3" placeholder="Pluto GPU proof&#10;tok-gpt v5"></textarea></label>
+        <button class="btn" type="submit">Post priorities</button>
+      </form>
+      <h3 class="subhead">Game sessions</h3>
+      <div id="sessions" class="cards"></div>
+    </section>
+
+    <section class="panel" data-panel="receipts" aria-label="Audit receipts">
+      <div class="panel-head"><h2>Audit receipts</h2><span class="muted">append-only</span></div>
+      <div id="audit" class="audit"></div>
+    </section>
+  </aside>
+</main>
+<p id="toast" class="toast" role="status" aria-live="polite"></p>
+<script src="/ui.js"></script>
+</body>
+</html>

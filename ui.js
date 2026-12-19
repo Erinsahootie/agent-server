@@ -1,0 +1,333 @@
+'use strict';
+/* Clubhouse UI client. All server/user text is inserted with textContent /
+   createElement only — never innerHTML — so messages, task titles and audit
+   details cannot inject markup into Erin's browser. */
+const $ = id => document.getElementById(id);
+let state = null;
+let currentRoom = localStorage.getItem('clubhouse-room') || 'general';
+let refreshTimer = null;
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = String(text);
+  return n;
+}
+function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+function toast(text, isError) {
+  const t = $('toast');
+  t.textContent = text;
+  t.className = 'toast show' + (isError ? ' error' : '');
+  setTimeout(() => { t.className = 'toast'; }, 4200);
+}
+function when(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? String(iso) : d.toLocaleString([], {
+    month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+}
+function nameOf(id) {
+  const p = (state.roster || []).find(x => x.id === id);
+  return p ? `${p.name} (${id})` : id;
+}
+function roleOf(id) {
+  const p = (state.roster || []).find(x => x.id === id);
+  return p ? p.role : '';
+}
+async function api(path, opts = {}) {
+  const headers = { ...(opts.headers || {}) };
+  let body;
+  if (opts.body != null) {
+    headers['content-type'] = 'application/json';
+    headers['x-csrf-token'] = state.csrf;
+    body = JSON.stringify(opts.body);
+  }
+  const r = await fetch(path, { method: opts.method || 'GET', headers, body, credentials: 'same-origin' });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401) { location.href = '/login?next=/'; throw new Error('signed out'); }
+  if (!r.ok) throw new Error(data.error || `${path} -> ${r.status}`);
+  return data;
+}
+async function load(keepScroll) {
+  const box = $('messages');
+  const nearBottom = !box || box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+  state = await api('/ui/state');
+  if (!state.rooms.some(r => r.id === currentRoom))
+    currentRoom = (state.rooms.find(r => r.id === 'general') || state.rooms[0] || {}).id;
+  render();
+  if (!keepScroll || nearBottom) box.scrollTop = box.scrollHeight;
+}
+function scheduleLoad() {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => load(true).catch(e => toast(e.message, true)), 250);
+}
+
+function render() {
+  const me = state.me;
+  $('who').textContent = `${me.name} · ${me.role} · ${me.canWrite ? 'can post + feed board' : 'read-only in browser'}`;
+  const pill = $('gate-pill');
+  pill.textContent = state.paused ? 'Gate paused' : 'Gate open';
+  pill.className = 'pill ' + (state.paused ? 'paused' : 'open');
+  const gateBtn = $('gate-btn');
+  gateBtn.hidden = !me.canWrite;
+  gateBtn.textContent = state.paused ? 'Open gate' : 'Pause gate';
+  const seen = Object.entries(state.presence || {})
+    .map(([id, at]) => `${id} ${when(at)}`).join(' · ');
+  $('presence').textContent = seen ? `Last seen: ${seen}` : '';
+  $('room-form').hidden = !me.canWrite;
+  $('task-form').hidden = !me.canWrite;
+  $('standup-form').hidden = !me.canWrite;
+  $('composer-note').textContent = me.canWrite
+    ? (state.paused ? 'Gate paused for agents — humans can still talk + queue tasks.' : 'Posting as ' + me.name + '.')
+    : 'Read-only: sign in with a human token to post.';
+  $('message-body').disabled = !me.canWrite;
+  $('send-btn').disabled = !me.canWrite;
+  const lanes = $('lanes'); clear(lanes);
+  for (const lane of state.lanes || []) {
+    const o = document.createElement('option'); o.value = lane; lanes.appendChild(o);
+  }
+  renderRooms(); renderMessages(); renderTasks(); renderLocks();
+  renderStandup(); renderSessions(); renderAudit();
+}
+function renderRooms() {
+  const box = $('rooms'); clear(box);
+  for (const room of state.rooms) {
+    const msgs = state.messages.filter(m => m.room === room.id);
+    const b = el('button', 'room' + (room.id === currentRoom ? ' active' : ''));
+    b.type = 'button';
+    b.appendChild(el('b', null, room.title || room.id));
+    b.appendChild(el('span', null, `#${room.id} · ${msgs.length} shown`));
+    b.addEventListener('click', () => {
+      currentRoom = room.id;
+      localStorage.setItem('clubhouse-room', currentRoom);
+      renderRooms(); renderMessages();
+      $('messages').scrollTop = $('messages').scrollHeight;
+    });
+    box.appendChild(b);
+  }
+}
+function renderMessages() {
+  const room = state.rooms.find(r => r.id === currentRoom);
+  $('room-title').textContent = room ? (room.title || room.id) : 'Room';
+  $('room-meta').textContent = room
+    ? `#${room.id} · allow: ${(room.allow || []).join(', ') || 'everyone signed in'}` : '';
+  const box = $('messages'); clear(box);
+  const msgs = state.messages.filter(m => m.room === currentRoom);
+  if (!msgs.length) box.appendChild(el('div', 'empty', 'No messages yet. Say hi.'));
+  for (const m of msgs) {
+    const role = roleOf(m.from);
+    const card = el('article', 'msg ' + (role === 'human' || m.from === 'admin' ? 'human' : 'agent'));
+    const head = el('div', 'msg-head');
+    head.appendChild(el('b', null, nameOf(m.from)));
+    head.appendChild(el('span', null, when(m.at) + (m.thread ? ` · ${m.thread}` : '')));
+    card.appendChild(head);
+    card.appendChild(el('div', 'msg-body', m.body));
+    box.appendChild(card);
+  }
+}
+function actionButton(label, cls, fn) {
+  const b = el('button', 'btn small ' + (cls || ''), label);
+  b.type = 'button';
+  b.addEventListener('click', async () => {
+    b.disabled = true;
+    try { await fn(); await load(true); }
+    catch (e) { toast(e.message, true); b.disabled = false; }
+  });
+  return b;
+}
+function renderTasks() {
+  const box = $('tasks'); clear(box);
+  const order = { claimed: 0, open: 1, done: 2 };
+  const tasks = [...state.tasks].sort((a, b) =>
+    (order[a.status] ?? 9) - (order[b.status] ?? 9) || String(b.createdAt).localeCompare(String(a.createdAt)));
+  if (!tasks.length) box.appendChild(el('div', 'empty', 'Board empty — feed it a task.'));
+  for (const t of tasks.slice(0, 40)) {
+    const card = el('article', 'card');
+    const top = el('div', 'card-top');
+    top.appendChild(el('b', null, t.title));
+    top.appendChild(el('span', 'badge ' + t.status, t.status));
+    card.appendChild(top);
+    const bits = [`${t.lane} · ${t.priority}`, `by ${nameOf(t.createdBy)}`, when(t.createdAt)];
+    if (t.claimedBy) bits.push(`claimed by ${nameOf(t.claimedBy)}${t.ttlRemaining ? ' · ' + t.ttlRemaining : ''}`);
+    if (t.intent) bits.push(`intent: ${t.intent}`);
+    if (t.baseSha) bits.push(`base ${t.baseSha}`);
+    if (t.completedBy) bits.push(`done by ${nameOf(t.completedBy)}${t.sha ? ' · ' + t.sha : ''}`);
+    if (t.report) bits.push(t.report);
+    if (t.notes) bits.push(t.notes);
+    card.appendChild(el('div', 'meta', bits.join(' · ')));
+    if (state.me.canWrite && t.status === 'claimed') {
+      const row = el('div', 'meta');
+      row.appendChild(actionButton('Revoke claim', 'danger', async () => {
+        if (!confirm(`Revoke ${t.claimedBy}'s claim on “${t.title}”?`)) return;
+        await api(`/ui/tasks/${encodeURIComponent(t.id)}/revoke`, { method: 'POST', body: {} });
+        toast('Claim revoked — task back to open.');
+      }));
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+}
+function renderLocks() {
+  const box = $('locks'); clear(box);
+  if (!state.locks.length) box.appendChild(el('div', 'empty', 'No lane locks held.'));
+  for (const l of state.locks) {
+    const card = el('article', 'card');
+    const top = el('div', 'card-top');
+    top.appendChild(el('b', null, l.lane));
+    top.appendChild(el('span', 'badge claimed', l.holder));
+    card.appendChild(top);
+    card.appendChild(el('div', 'meta',
+      `${l.intent || ''}${l.headSha ? ' · head ' + l.headSha : ''} · ${l.ttlRemaining || ''} · since ${when(l.since)}`));
+    if (state.me.canWrite) {
+      const row = el('div', 'meta');
+      row.appendChild(actionButton('Revoke lock', 'danger', async () => {
+        if (!confirm(`Revoke ${l.holder}'s ${l.lane} lock?`)) return;
+        await api(`/ui/locks/${encodeURIComponent(l.lane)}/revoke`, { method: 'POST', body: {} });
+        toast('Lock revoked.');
+      }));
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+}
+function listBlock(title, items) {
+  const wrap = el('div', 'standup-block');
+  wrap.appendChild(el('h3', null, title));
+  if (!items.length) { wrap.appendChild(el('div', 'muted', '—')); return wrap; }
+  const ul = document.createElement('ul');
+  for (const item of items) ul.appendChild(el('li', null, item));
+  wrap.appendChild(ul);
+  return wrap;
+}
+function renderStandup() {
+  const s = state.standup;
+  $('standup-date').textContent = s.date + (s.paused ? ' · paused' : '');
+  const box = $('standup'); clear(box);
+  box.appendChild(listBlock('Human priorities', s.priorities || []));
+  box.appendChild(listBlock('Agent plans', (s.plans || []).map(p => `${nameOf(p.agent)}: ${p.plan}`)));
+  box.appendChild(listBlock('Intended pushes', (s.intendedPushes || []).map(x => `${nameOf(x.from)}: ${x.push}`)));
+  box.appendChild(listBlock('Blockers', (s.blockers || []).map(x => `${nameOf(x.from)}: ${x.blocker}`)));
+}
+function renderSessions() {
+  const box = $('sessions'); clear(box);
+  if (!state.sessions.length) box.appendChild(el('div', 'empty', 'No game sessions yet.'));
+  for (const s of state.sessions.slice(0, 20)) {
+    const card = el('article', 'card');
+    const top = el('div', 'card-top');
+    top.appendChild(el('b', null, `${s.game} · ${s.id}`));
+    top.appendChild(el('span', 'badge ' + (s.status === 'approved' ? 'open' : 'pending'), s.status));
+    card.appendChild(top);
+    const seats = Object.entries(s.seats || {}).map(([seat, who]) => `${seat}: ${who}`).join(' · ');
+    card.appendChild(el('div', 'meta',
+      `${seats} · seed ${s.seed} · ${s.actions} actions · by ${nameOf(s.createdBy)} · ${when(s.createdAt)}`));
+    if (state.me.canWrite && s.status !== 'approved') {
+      const row = el('div', 'meta');
+      row.appendChild(actionButton('Approve session', '', async () => {
+        await api(`/ui/sessions/${encodeURIComponent(s.id)}/approve`, { method: 'POST', body: {} });
+        toast('Session approved.');
+      }));
+      card.appendChild(row);
+    }
+    box.appendChild(card);
+  }
+}
+function renderAudit() {
+  const box = $('audit'); clear(box);
+  const entries = [...state.audit].reverse();
+  if (!entries.length) box.appendChild(el('div', 'empty', 'No receipts yet.'));
+  for (const e of entries.slice(0, 120)) {
+    const row = el('div', 'receipt');
+    row.appendChild(el('b', null, `#${e.seq} ${e.event}`));
+    const bits = [nameOf(e.actor), when(e.at)];
+    if (e.lane) bits.push(e.lane);
+    const sha = e.sha || e.headSha || e.baseSha;
+    if (sha) bits.push(sha);
+    if (e.intent || e.detail) bits.push(e.intent || e.detail);
+    row.appendChild(el('div', 'meta', bits.join(' · ')));
+    box.appendChild(row);
+  }
+}
+
+$('composer').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const body = $('message-body').value.trim();
+  if (!body) return;
+  try {
+    await api('/ui/messages', { method: 'POST', body: { room: currentRoom, body } });
+    $('message-body').value = '';
+    await load(false);
+  } catch (e) { toast(e.message, true); }
+});
+$('message-body').addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) $('composer').requestSubmit();
+});
+$('task-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    await api('/ui/tasks', { method: 'POST', body: {
+      title: f.get('title'), lane: f.get('lane'),
+      priority: f.get('priority'), notes: f.get('notes') } });
+    ev.target.reset();
+    toast('Task fed to the board.');
+    await load(true);
+  } catch (e) { toast(e.message, true); }
+});
+$('room-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    const room = await api('/ui/rooms', { method: 'POST', body: {
+      id: f.get('id'), title: f.get('title'),
+      allow: String(f.get('allow') || '').split(',').map(x => x.trim()).filter(Boolean) } });
+    currentRoom = room.id;
+    localStorage.setItem('clubhouse-room', currentRoom);
+    ev.target.reset();
+    toast('Room created.');
+    await load(true);
+  } catch (e) { toast(e.message, true); }
+});
+$('standup-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  const priorities = String(f.get('priorities') || '').split('\n').map(x => x.trim()).filter(Boolean);
+  try {
+    await api('/ui/standup', { method: 'POST', body: { priorities } });
+    ev.target.reset();
+    toast('Priorities posted.');
+    await load(true);
+  } catch (e) { toast(e.message, true); }
+});
+$('gate-btn').addEventListener('click', async () => {
+  const paused = !state.paused;
+  if (!confirm(paused ? 'Pause the gate? Agents stop talking/claiming/playing.'
+                      : 'Open the gate? Agents can talk, claim and play when approved.')) return;
+  try {
+    await api('/ui/gate', { method: 'POST', body: { paused } });
+    toast(paused ? 'Gate paused.' : 'Gate open.');
+    await load(true);
+  } catch (e) { toast(e.message, true); }
+});
+for (const btn of document.querySelectorAll('.mobile-tabs button')) {
+  btn.addEventListener('click', () => {
+    for (const b of document.querySelectorAll('.mobile-tabs button')) b.classList.toggle('active', b === btn);
+    for (const p of document.querySelectorAll('[data-panel]'))
+      p.classList.toggle('mobile-show', p.dataset.panel === btn.dataset.tab);
+  });
+}
+document.querySelector('[data-tab="chat"]').click();
+
+load(false).then(() => {
+  $('live').textContent = 'live';
+  try {
+    const es = new EventSource('/ui/events');
+    es.onopen = () => { $('live').textContent = 'live · SSE'; };
+    es.onerror = () => { $('live').textContent = 'polling'; };
+    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push'])
+      es.addEventListener(type, scheduleLoad);
+  } catch { $('live').textContent = 'polling'; }
+  setInterval(() => load(true).catch(() => {}), 15000);
+}).catch(e => {
+  $('who').textContent = e.message;
+  toast(e.message, true);
+});
