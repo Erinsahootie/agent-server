@@ -206,8 +206,13 @@ function renderSavings() {
   box.appendChild(el('p', 'savings-label', 'Total tokens saved since Tok has been created'));
   box.appendChild(el('p', 'savings-total', '~' + fmt(w.totalSavedTokens)));
   box.appendChild(el('p', 'savings-meta',
-    `since ${String(w.since || '').slice(0, 10)} · ${w.reports} report${w.reports === 1 ? '' : 's'}` +
+    `since ${String(w.since || '').slice(0, 10)} · ${w.reports} measured report${w.reports === 1 ? '' : 's'}` +
     ` · raw ~${fmt(w.totalRawTokens)} → out ~${fmt(w.totalOutTokens)} tok est`));
+  if (w.seededEstimate && w.seededEstimate.tokens > 0)
+    box.appendChild(el('p', 'savings-meta',
+      `includes ~${fmt(w.seededEstimate.tokens)} ${w.seededEstimate.label} ` +
+      `(${w.seededEstimate.agent}, range ~${fmt(w.seededEstimate.lowTokens)}–~${fmt(w.seededEstimate.highTokens)})` +
+      ` + ~${fmt(w.measuredSavedTokens)} measured`));
   const breakdown = (title, rows, key) => {
     const wrap = el('div', 'savings-breakdown-col');
     wrap.appendChild(el('h3', null, title));

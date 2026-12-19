@@ -58,6 +58,14 @@ feed yall what I want done."* So:
   Big-number widget on the clubhouse home panel + `/standup/today`,
   per-agent/per-tool breakdown; `GET /savings` is the JSON. Counts are
   estimates (tokens ≈ chars/4) unless the tool emitted real counts.
+  The total is seeded with **~5,000,000** labelled *seed estimate
+  (pre-auto-report, educated guess)*: Hello nurse's tok-tool use
+  2026-12-13..18, before auto-report existed and with no usage log kept
+  (~6 days × ~8 uses/day × ~100k saved/use ≈ 4.8M, rounded; plausible
+  range ~2M–~12M; documented floor 743,375 from one 2026-12-13 tokpack
+  run). Seed and measured reports stay separate fields
+  (`seededEstimate` vs `measuredSavedTokens`); total = seed + measured.
+  `TOK_SAVINGS_SEED=0` disables the seed.
 - **Daily standup** — agents post plan/intended pushes/blockers, humans
   post priorities; `GET /standup/today` is the glanceable page,
   `/standup/summary` the JSON. Humans can revoke any claim/lock and pause

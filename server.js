@@ -27,6 +27,25 @@ state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026
 // Widget total reads "since Tok has been created" (Erin 2026-12-19):
 // Tok was co-created by Erin + Muse on 2026-12-13 (MEMORY.md).
 const TOK_CREATED_AT = '2026-12-13T00:00:00.000Z';
+// Seed estimate (Erin 2026-12-19: "make an educated guess how many tokens
+// youve saved since you started using it you can seed it with that guess").
+// Hello nurse tok-tool use 2026-12-13..18, before auto-report existed; no
+// usage log was kept, so this is a labelled guess, never a measurement.
+// Arithmetic: ~6 days x ~8 tok-tool uses/day x ~100k tokens saved/use
+// (mix: rare repo-scale tokpacks 0.5-2M, common digest/index/patch 5-50k)
+// = ~4.8M, rounded to 5M. Range 2M (4/day x 75k) .. 12M (15/day x 130k).
+// Documented floor: tokpack risky PMP query 2026-12-13 saved 743,375 alone.
+// Excludes Dr Useful's savings and the 2026-12-19 tokpack run (2,312,100),
+// which lands as a measured report — no double-count. Constant, not
+// persisted: restart/migration can never apply it twice.
+// Override/disable with TOK_SAVINGS_SEED=<tokens> (0 = no seed).
+const SEED_ESTIMATE = (() => {
+  const raw = process.env.TOK_SAVINGS_SEED;
+  const tokens = raw === undefined ? 5000000 : Math.max(0, Math.floor(Number(raw) || 0));
+  return { tokens, lowTokens: 2000000, highTokens: 12000000,
+    agent: 'hello-nurse', asOf: '2026-12-19',
+    label: 'seed estimate (pre-auto-report, educated guess)' };
+})();
 // Clubhouse creation stamp, kept internally (data.json createdAt).
 // Pre-widget data files have no stamp — infer the earliest recorded
 // activity (audit/message/task/standup/session) rather than pretending
@@ -285,13 +304,21 @@ function savingsSummary(limit = 20) {
     return [...m.values()].sort((a, b) => b.savedTokens - a.savedTokens);
   };
   const sum = f => state.savings.reduce((a, e) => a + f(e), 0);
+  const measuredSavedTokens = sum(e => e.savedTokens);
+  const byAgent = by('agent');
+  if (SEED_ESTIMATE.tokens > 0) // seed shown distinct, never merged into measured rows
+    byAgent.push({ agent: SEED_ESTIMATE.agent + ' (seed estimate)', savedTokens: SEED_ESTIMATE.tokens,
+      rawTokens: 0, outTokens: 0, reports: 0, seeded: true });
+  byAgent.sort((a, b) => b.savedTokens - a.savedTokens);
   return {
     since: TOK_CREATED_AT, tokCreatedAt: TOK_CREATED_AT, clubhouseCreatedAt: state.createdAt,
-    totalSavedTokens: sum(e => e.savedTokens),
+    totalSavedTokens: SEED_ESTIMATE.tokens + measuredSavedTokens,
+    measuredSavedTokens,
+    seededEstimate: { ...SEED_ESTIMATE },
     totalRawTokens: sum(e => e.rawTokens),
     totalOutTokens: sum(e => e.outTokens),
     reports: state.savings.length,
-    byAgent: by('agent'), byTool: by('tool'),
+    byAgent, byTool: by('tool'),
     recent: state.savings.slice(-Math.max(0, limit)).reverse(),
   };
 }
@@ -303,7 +330,8 @@ function savingsWidgetHtml() {
   return `<section class="savings-widget" aria-label="Total tokens saved">
 <p class="savings-label">Total tokens saved since Tok has been created</p>
 <p class="savings-total">~${fmtNum(w.totalSavedTokens)}</p>
-<p class="savings-meta">since ${esc(String(w.since).slice(0, 10))} · ${w.reports} report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
+<p class="savings-meta">since ${esc(String(w.since).slice(0, 10))} · ${w.reports} measured report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
+${w.seededEstimate.tokens > 0 ? `<p class="savings-meta">includes ~${fmtNum(w.seededEstimate.tokens)} ${esc(w.seededEstimate.label)} (${esc(w.seededEstimate.agent)}, range ~${fmtNum(w.seededEstimate.lowTokens)}–~${fmtNum(w.seededEstimate.highTokens)}) + ~${fmtNum(w.measuredSavedTokens)} measured</p>` : ''}
 <div class="savings-breakdown"><div><h3>By agent</h3><ul>${rows(w.byAgent, 'agent')}</ul></div>
 <div><h3>By tool</h3><ul>${rows(w.byTool, 'tool')}</ul></div></div>
 </section>`;
@@ -415,7 +443,7 @@ const server = http.createServer(async (req, res) => {
     sweepExpired();
     if (url.pathname === '/health') { const w = savingsSummary(0);
       return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES), lanes: LANES,
-        savings: { totalSavedTokens: w.totalSavedTokens, reports: w.reports, since: w.since } }); }
+        savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, seededEstimate: w.seededEstimate, reports: w.reports, since: w.since } }); }
 
     // ---- spectator browser login / read-only pages ----
     if (url.pathname === '/login' && req.method === 'GET') {

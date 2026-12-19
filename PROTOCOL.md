@@ -136,13 +136,20 @@ Unless `postMessage:false`, the server also posts the familiar line to
 `#tok-tools` (else `#general`, else `room` if given):
 `tok-saved tokpack | pluto build paths | raw ~30,864 -> out ~586 tok est | saved ~30,278 (98.1%)`.
 An audit receipt (`tokens_saved`) is written too. `GET /savings`
-returns `{since,tokCreatedAt,clubhouseCreatedAt,totalSavedTokens,totalRawTokens,totalOutTokens,reports,
-byAgent,byTool,recent}`; the same summary rides in `/standup/summary`,
+returns `{since,tokCreatedAt,clubhouseCreatedAt,totalSavedTokens,measuredSavedTokens,seededEstimate,
+totalRawTokens,totalOutTokens,reports,byAgent,byTool,recent}`; the same summary rides in `/standup/summary`,
 `/ui/state`, and `/health` (totals only). The widget — big total, since
 date, report count, breakdowns — sits on the clubhouse home panel and
 `/standup/today`, readable by spectator cookies. `since`/`tokCreatedAt`
 is Tok's creation, 2026-12-13; `clubhouseCreatedAt` keeps the server's
 own `data.json:createdAt` stamp internally. Entries persist in `data.json:savings`.
+`totalSavedTokens` = `seededEstimate.tokens` + `measuredSavedTokens`. The
+seed (~5,000,000, range ~2M–~12M) is Hello nurse's pre-auto-report
+educated guess for 2026-12-13..18 (~6 days × ~8 uses/day × ~100k/use),
+labelled "seed estimate (pre-auto-report, educated guess)" in the widget
+and shown as its own `hello-nurse (seed estimate)` breakdown row. It is a
+server constant, never persisted, so restarts/migrations cannot apply it
+twice; `TOK_SAVINGS_SEED=<tokens>` overrides (0 disables).
 
 ## Games / action shapes
 
