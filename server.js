@@ -55,6 +55,64 @@ function isAdmin(req) {
   const tok = req.headers['x-admin-token'] || '';
   return !!config.adminTokenHash && sha(tok) === config.adminTokenHash;
 }
+// ---- spectator browser login (iPad-friendly) ----
+// A plain browser tab cannot send a Bearer header, so /standup/today and
+// /audit/page used to 401 there. /login takes any issued token once (POST
+// body, never a URL) and sets an HttpOnly cookie signed with that token's
+// stored hash. The cookie grants ONLY the two read-only HTML pages: no API,
+// no writes, no admin. Revoking/reissuing the token kills the cookie.
+const SPECTATOR_PAGES = ['/', '/standup/today', '/audit/page', '/audit.html'];
+const COOKIE = 'clubhouse_spectator';
+const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
+function tokenOwner(tok) { // -> {id, key} for any issued token, incl. admin
+  reloadConfig();
+  if (!tok) return null;
+  const h = sha(tok);
+  if (config.adminTokenHash && h === config.adminTokenHash) return { id: 'admin', key: h };
+  for (const [id, a] of Object.entries(config.agents || {}))
+    if (a.tokenHash === h) return { id, key: h };
+  return null;
+}
+const signCookie = (id, exp, key) =>
+  crypto.createHmac('sha256', key).update(`${id}.${exp}`).digest('hex');
+function spectatorCookie(owner) {
+  const exp = Math.floor(Date.now() / 1000) + COOKIE_MAX_AGE;
+  const v = Buffer.from(`${owner.id}.${exp}.${signCookie(owner.id, exp, owner.key)}`).toString('base64url');
+  return `${COOKIE}=${v}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${COOKIE_MAX_AGE}`;
+}
+function spectator(req) {
+  reloadConfig();
+  const raw = (req.headers.cookie || '').split(';').map(x => x.trim())
+    .find(x => x.startsWith(COOKIE + '='));
+  if (!raw) return null;
+  let parts;
+  try { parts = Buffer.from(raw.slice(COOKIE.length + 1), 'base64url').toString().split('.'); }
+  catch { return null; }
+  const [id, exp, sig] = parts;
+  if (!id || !exp || !sig || Number(exp) < Date.now() / 1000) return null;
+  const key = id === 'admin' ? config.adminTokenHash
+    : (config.agents || {})[id] && config.agents[id].tokenHash;
+  if (!key) return null; // token revoked / agent removed
+  const want = signCookie(id, exp, key);
+  if (sig.length !== want.length ||
+      !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+  return { id };
+}
+function loginHtml(next, error) {
+  return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Clubhouse — sign in</title>
+<body style="font-family:system-ui;max-width:26em;margin:3em auto;padding:0 1em">
+<h1>Clubhouse</h1>
+<p>Paste your token once. It stays out of the URL and this browser only
+gets the read-only standup + audit pages.</p>
+${error ? `<p style="color:#b00020"><b>${error}</b></p>` : ''}
+<form method="post" action="/login">
+<input type="hidden" name="next" value="${next}">
+<p><input type="password" name="token" autocomplete="current-password"
+placeholder="token" style="width:100%;padding:.6em;font-size:1em"></p>
+<p><button type="submit" style="padding:.6em 1.2em;font-size:1em">Sign in</button></p>
+</form></body>`;
+}
 async function body(req) {
   let raw = '';
   for await (const chunk of req) { raw += chunk; if (raw.length > 1e6) throw new Error('body too large'); }
@@ -229,6 +287,53 @@ const server = http.createServer(async (req, res) => {
   try {
     sweepExpired();
     if (url.pathname === '/health') return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES), lanes: LANES });
+
+    // ---- spectator browser login / read-only pages ----
+    if (url.pathname === '/login' && req.method === 'GET') {
+      const next = SPECTATOR_PAGES.includes(url.searchParams.get('next'))
+        ? url.searchParams.get('next') : '/standup/today';
+      if (spectator(req)) { res.writeHead(303, { location: next }); return res.end(); }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(loginHtml(next));
+    }
+    if (url.pathname === '/login' && req.method === 'POST') {
+      let raw = '';
+      for await (const chunk of req) { raw += chunk; if (raw.length > 1e5) throw new Error('body too large'); }
+      let token = '', next = '/standup/today';
+      if ((req.headers['content-type'] || '').includes('application/json')) {
+        const b = raw ? JSON.parse(raw) : {}; token = b.token || ''; next = b.next || next;
+      } else {
+        const f = new URLSearchParams(raw); token = f.get('token') || ''; next = f.get('next') || next;
+      }
+      if (!SPECTATOR_PAGES.includes(next) || next === '/') next = '/standup/today';
+      const owner = tokenOwner(String(token).trim());
+      if (!owner) {
+        res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(loginHtml(next, 'That token was not recognised.'));
+      }
+      res.writeHead(303, { location: next, 'set-cookie': spectatorCookie(owner) });
+      return res.end();
+    }
+    if (url.pathname === '/logout') {
+      res.writeHead(303, { location: '/login',
+        'set-cookie': `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0` });
+      return res.end();
+    }
+    if (req.method === 'GET' && SPECTATOR_PAGES.includes(url.pathname) && !auth(req) && !isAdmin(req)) {
+      if (!spectator(req)) {
+        res.writeHead(303, { location: '/login?next=' + encodeURIComponent(url.pathname) });
+        return res.end();
+      }
+      if (url.pathname === '/' || url.pathname === '/standup/today') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return res.end(standupHtml(standupSummary(url.searchParams.get('date') || now().slice(0, 10))));
+      }
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+      return res.end(auditHtml(auditQuery(url).entries));
+    }
+    if (url.pathname === '/' && req.method === 'GET') {
+      res.writeHead(303, { location: '/standup/today' }); return res.end();
+    }
 
     // ---- admin (humans only) ----
     if (parts[0] === 'admin') {

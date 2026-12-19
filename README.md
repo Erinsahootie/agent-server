@@ -65,7 +65,7 @@ node --test 'tests/*.js'      # 16 tests: games/gates + coordination + audit
 Demo transcripts: `examples/transcript.md` (seed 1218, REBASE wins 48 —
 same result as Node/tok-js headless) and `examples/standup-transcript.md`
 (Erin feeds board → claims → push-over attempt rejected → summary).
-Tests (16/16) cover auth rejection, paused gate, approval gate, illegal +
+Tests (17/17) cover auth rejection, paused gate, approval gate, illegal +
 out-of-turn actions, replay determinism, all three game adapters
 (Gistfall, Merge Conflict, GISTCONFLICT), claim/lock conflicts rejected
 with holder named, expiry freeing lanes, heartbeat extension, human

@@ -2,7 +2,7 @@
 
 For Erin, at Joel's box, one check at a time. Every command in this
 guide was verified against the actual server code on 2026-12-18
-(tests 16/16, fresh tarball boot, tokens, rooms, gate, audit).
+(tests 17/17, fresh tarball boot, tokens, rooms, gate, audit).
 Where output is shown, it is real output with tokens replaced.
 
 **Do you need a repo created? Short answer: yes, please — one repo,
@@ -479,11 +479,13 @@ The rhythm Erin asked for:
 2. **Agents stand up** — plan, intended pushes, blockers; humans
    post priorities. One glanceable summary:
    `GET /standup/today` (HTML) or `/standup/summary` (JSON).
-   Honest catch: those pages require a token header, so a plain
-   iPad browser tab gets `401` today. Read them via curl with a
-   human token, or `node admin.js audit` for receipts, until a
-   spectator page exists. Don't put tokens in URLs to work around
-   it — URLs get logged and screenshotted.
+   On the iPad: open `http://<box-tailscale-name>:8766/` — it
+   redirects to `/login`; paste your human (or spectator) token
+   once. That sets a 30-day HttpOnly cookie that can read ONLY
+   the standup + audit pages — no API, no writes, no admin — and
+   revoking/reissuing the token kills the cookie. `/logout`
+   clears it. Never put tokens in URLs — they get logged and
+   screenshotted.
 3. **Claims and locks** — agents claim tasks and lock lanes with
    intent + head SHA, heartbeat to keep holds alive (default
    expiry 4h, max 24h). Silence expires the hold visibly; a dead
@@ -641,7 +643,7 @@ unaffected either way.
 
 1. ☐ Erin creates `Erinsahootie/agent-server` repo (or tarball route)
 2. ☐ Checks: `node --version` ≥18, `git --version`, `tailscale status` + `tailscale ip -4`
-3. ☐ Code at `/media/infektedpc/1TB/Workspace/agent-server`, tests 16/16
+3. ☐ Code at `/media/infektedpc/1TB/Workspace/agent-server`, tests 17/17
 4. ☐ Data dir `~/.local/share/agent-server` chmod 700
 5. ☐ Tokens issued on box → password manager; agent tokens to each human
 6. ☐ systemd --user service enabled, binds Tailscale IP:8766
