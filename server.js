@@ -3,7 +3,7 @@
 // gated by humans. Node stdlib only — runs in sandbox and on Joel's box.
 // Config (humans edit via admin.js): config.json {adminTokenHash, agents:{id:{name,role,tokenHash}}}
 // State: data.json {gate:{paused}, rooms:{}, messages:[], sessions:{}, presence:{},
-//                   tasks:{}, locks:{}, standup:[], audit:[]}
+//                   tasks:{}, locks:{}, standup:[], audit:[], savings:[], createdAt}
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { GAMES, validateAction } = require('./games/adapters');
 
@@ -23,6 +23,18 @@ let state = loadJson(DATA_PATH, null) || { gate: { paused: true }, rooms: {}, me
 // agents discuss who does what; humans feed the board). Migrate old data.
 state.tasks = state.tasks || {}; state.locks = state.locks || {}; state.standup = state.standup || [];
 state.audit = state.audit || []; // append-only receipts; agents cannot edit it
+state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026-12-19)
+// "Total tokens saved since created": stamp creation once and persist it.
+// Pre-widget data files have no stamp — infer the earliest recorded
+// activity (audit/message/task/standup/session) rather than pretending
+// the clubhouse was born at upgrade time.
+if (!state.createdAt) {
+  const stamps = [...state.audit.map(e => e.at), ...state.messages.map(m => m.at),
+    ...state.standup.map(e => e.at), ...Object.values(state.tasks).map(t => t.createdAt),
+    ...Object.values(state.sessions).map(x => x.createdAt), ...state.savings.map(e => e.at)]
+    .filter(x => typeof x === 'string' && !Number.isNaN(Date.parse(x))).sort();
+  state.createdAt = stamps[0] || new Date().toISOString();
+}
 if (!state.rooms.standup) state.rooms.standup = { id: 'standup', title: 'Daily standup', allow: [] };
 const LANES = ['pluto','tok-js','tok-lang','tok-ui','tok-tools','rustos','rustv','risky','rustyide','gist-browser','agent-server'];
 const PRIORITIES = ['low','normal','high','urgent'];
@@ -30,6 +42,7 @@ const DEFAULT_TTL_MS = 4 * 60 * 60 * 1000; // a claim/lock dies with its agent
 const MAX_TTL_MS = 24 * 60 * 60 * 1000;
 function save() { fs.writeFileSync(DATA_PATH, JSON.stringify(state, null, 2)); }
 function reloadConfig() { config = loadJson(CONFIG_PATH, config); }
+try { save(); } catch { /* read-only data dir: createdAt/savings migrate in memory */ }
 
 const sseClients = new Set();
 function broadcast(event, data) {
@@ -252,6 +265,46 @@ function createTask(createdBy, b) {
   broadcast('task', { id: task.id, status: task.status, lane, title: task.title });
   return { task };
 }
+// ---- tokens-saved widget (Erin 2026-12-19) ----
+// Agents report tok-tool savings after real work; the clubhouse keeps the
+// running total since creation. Counts are estimates (tokens ~= chars/4)
+// unless the tool emitted real counts — the entry says which. Identity
+// comes from the bearer token, never the body: no forging each other.
+const fmtNum = n => Number(n || 0).toLocaleString('en-US');
+function savingsSummary(limit = 20) {
+  const by = key => {
+    const m = new Map();
+    for (const e of state.savings) {
+      const row = m.get(e[key]) || { [key]: e[key], savedTokens: 0, rawTokens: 0, outTokens: 0, reports: 0 };
+      row.savedTokens += e.savedTokens; row.rawTokens += e.rawTokens;
+      row.outTokens += e.outTokens; row.reports += 1; m.set(e[key], row);
+    }
+    return [...m.values()].sort((a, b) => b.savedTokens - a.savedTokens);
+  };
+  const sum = f => state.savings.reduce((a, e) => a + f(e), 0);
+  return {
+    since: state.createdAt,
+    totalSavedTokens: sum(e => e.savedTokens),
+    totalRawTokens: sum(e => e.rawTokens),
+    totalOutTokens: sum(e => e.outTokens),
+    reports: state.savings.length,
+    byAgent: by('agent'), byTool: by('tool'),
+    recent: state.savings.slice(-Math.max(0, limit)).reverse(),
+  };
+}
+function savingsWidgetHtml() {
+  const w = savingsSummary(5);
+  const rows = (arr, key) => arr.length
+    ? arr.map(r => `<li><b>${esc(r[key])}</b> ~${fmtNum(r.savedTokens)} (${r.reports} report${r.reports === 1 ? '' : 's'})</li>`).join('')
+    : '<li>—</li>';
+  return `<section class="savings-widget" aria-label="Total tokens saved">
+<p class="savings-label">Total tokens saved since clubhouse created</p>
+<p class="savings-total">~${fmtNum(w.totalSavedTokens)}</p>
+<p class="savings-meta">since ${esc(String(w.since).slice(0, 10))} · ${w.reports} report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
+<div class="savings-breakdown"><div><h3>By agent</h3><ul>${rows(w.byAgent, 'agent')}</ul></div>
+<div><h3>By tool</h3><ul>${rows(w.byTool, 'tool')}</ul></div></div>
+</section>`;
+}
 function standupSummary(date) {
   const entries = state.standup.filter(e => e.date === date);
   const tasks = Object.values(state.tasks);
@@ -270,6 +323,7 @@ function standupSummary(date) {
     },
     locks: Object.values(state.locks).map(lockView),
     presence: state.presence,
+    savings: savingsSummary(),
   };
 }
 function standupHtml(sum) {
@@ -280,6 +334,7 @@ function standupHtml(sum) {
   return `<!doctype html><meta charset="utf-8"><title>Standup ${esc(sum.date)}</title>
 <link rel="stylesheet" href="/ui.css"><body><main class="page">
 <h1>Standup — ${esc(sum.date)}${sum.paused ? ' (PAUSED by humans)' : ''}</h1>
+${savingsWidgetHtml()}
 <h2>Human priorities</h2>${li(sum.priorities, esc)}
 <h2>Agent plans</h2>${li(sum.plans, p => `<b>${esc(p.agent)}</b>: ${esc(p.plan)}`)}
 <h2>Intended pushes</h2>${li(sum.intendedPushes, x => `<b>${esc(x.from)}</b>: ${esc(x.push)}`)}
@@ -343,6 +398,7 @@ function uiState(me) {
                    status: x.status, actions: x.actions.length,
                    createdBy: x.createdBy, createdAt: x.createdAt, approvedAt: x.approvedAt || null })),
     presence: state.presence, lanes: LANES, priorities: PRIORITIES,
+    savings: savingsSummary(),
   };
 }
 async function uiBody(req) {
@@ -354,7 +410,9 @@ const server = http.createServer(async (req, res) => {
   const parts = url.pathname.split('/').filter(Boolean);
   try {
     sweepExpired();
-    if (url.pathname === '/health') return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES), lanes: LANES });
+    if (url.pathname === '/health') { const w = savingsSummary(0);
+      return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES), lanes: LANES,
+        savings: { totalSavedTokens: w.totalSavedTokens, reports: w.reports, since: w.since } }); }
 
     // ---- spectator browser login / read-only pages ----
     if (url.pathname === '/login' && req.method === 'GET') {
@@ -560,6 +618,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Humans with the admin token can read receipts without an agent token.
+    if (req.method === 'GET' && isAdmin(req) && url.pathname === '/savings')
+      return send(res, 200, savingsSummary(Math.min(Number(url.searchParams.get('limit')) || 20, 200)));
     if (req.method === 'GET' && isAdmin(req) && (url.pathname === '/audit' || url.pathname === '/pushes')) {
       const q = auditQuery(url, url.pathname === '/pushes' ? 'push_reported' : undefined);
       return send(res, 200, url.pathname === '/pushes' ? { pushes: q.entries, total: q.total }
@@ -834,6 +894,52 @@ const server = http.createServer(async (req, res) => {
       return res.end(auditHtml(auditQuery(url).entries));
     }
     // No POST/PUT/DELETE /audit route exists: agents cannot edit receipts.
+
+    // ---- tokens saved (tok tools; widget total since creation) ----
+    if (url.pathname === '/savings' && req.method === 'GET')
+      return send(res, 200, savingsSummary(Math.min(Number(url.searchParams.get('limit')) || 20, 200)));
+    if (url.pathname === '/savings' && req.method === 'POST') {
+      if (me.role === 'spectator') return send(res, 403, { error: 'spectators watch; agents report savings' });
+      if (agentGate()) return send(res, 423, { error: 'server paused by humans — savings not currently allowed' });
+      const b = await body(req);
+      const claimed = b.agent ?? b.agentId ?? b.from;
+      if (claimed != null && String(claimed) !== me.id)
+        return send(res, 403, { error: `savings are recorded as the token holder (${me.id}) — cannot report for ${claimed}` });
+      const tool = String(b.tool || '').trim().toLowerCase();
+      if (!/^[a-z0-9][a-z0-9-_]*$/.test(tool)) return send(res, 400, { error: 'tool slug required (e.g. tokpack)' });
+      const task = String(b.task || '').trim();
+      if (!task || task.length > 200) return send(res, 400, { error: 'task label required (200 chars max, no raw content)' });
+      const rawTokens = b.rawTokens, outTokens = b.outTokens;
+      const count = v => Number.isSafeInteger(v) && v >= 0 && v <= 1e12;
+      if (!count(rawTokens) || !count(outTokens) || rawTokens === 0)
+        return send(res, 400, { error: 'rawTokens (>0) and outTokens (>=0) integer counts required' });
+      let room = null;
+      if (b.room != null && b.postMessage !== false) {
+        room = state.rooms[String(b.room)];
+        if (!room) return send(res, 404, { error: 'no such room' });
+        if (!canAccessRoom(me, room)) return send(res, 403, { error: `${me.id} not on allowlist for room ${room.id}` });
+      } else if (b.postMessage !== false) {
+        room = ['tok-tools', 'general'].map(x => state.rooms[x])
+          .find(r => r && canAccessRoom(me, r)) || null;
+      }
+      const savedTokens = rawTokens - outTokens;
+      const pct = Math.round(1000 * savedTokens / rawTokens) / 10;
+      const entry = { id: id('sv'), agent: me.id, tool, task, rawTokens, outTokens,
+                      savedTokens, pct, estimated: b.estimated !== false, at: now() };
+      state.savings.push(entry);
+      audit('tokens_saved', me.id, { lane: 'tok-tools', tool, task,
+        detail: `${tool} saved ~${fmtNum(savedTokens)} tok${entry.estimated ? ' est' : ''} (${pct}%) — ${task}` });
+      let msg = null;
+      if (room) {
+        msg = { id: id('m'), room: room.id, from: me.id, thread: null, at: now(),
+          body: `tok-saved ${tool} | ${task} | raw ~${fmtNum(rawTokens)} -> out ~${fmtNum(outTokens)} ` +
+                `${entry.estimated ? 'tok est' : 'tok'} | saved ~${fmtNum(savedTokens)} (${pct.toFixed(1)}%)` };
+        state.messages.push(msg);
+      }
+      state.presence[me.id] = now(); save();
+      broadcast('savings', entry); if (msg) broadcast('message', msg);
+      return send(res, 201, { entry, message: msg, total: savingsSummary() });
+    }
 
     if (url.pathname === '/sessions' && req.method === 'POST') {
       const b = await body(req);

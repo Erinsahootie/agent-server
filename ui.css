@@ -148,6 +148,21 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--turq-muted);bord
   .two{grid-template-columns:1fr}
 }
 
+/* Tokens-saved widget — main UI panel + standup page, same identity. */
+.savings-panel,.savings-widget{
+  background:linear-gradient(135deg,color-mix(in srgb,var(--depth) 72%,var(--panel)),var(--panel) 62%);
+  border:1px solid rgba(64,224,208,.45);border-radius:var(--radius)}
+.savings-widget{padding:1rem 1.1rem;margin:1rem 0}
+.savings-label{margin:0;color:var(--muted);font-size:.86rem;letter-spacing:.03em;text-transform:uppercase}
+.savings-total{margin:.15rem 0;font-size:2.6rem;font-weight:700;line-height:1.05;color:var(--turq);
+  text-shadow:0 0 22px rgba(143,0,255,.55);overflow-wrap:anywhere}
+.savings-meta{margin:.2rem 0 .7rem;color:var(--muted);font-size:.86rem}
+.savings-breakdown{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+.savings-breakdown h3{color:var(--text);margin-bottom:.3rem}
+.savings-breakdown ul{margin:0;padding-left:1.1rem;color:var(--muted);font-size:.88rem}
+.savings-breakdown b{color:var(--text)}
+@media (max-width:520px){.savings-breakdown{grid-template-columns:1fr}.savings-total{font-size:2.1rem}}
+
 /* Standup + audit pages (server.js) — same identity, no inline styles. */
 .page{max-width:64em;margin:2em auto;padding:0 1em 2em}
 .page h1{font-size:1.6rem;margin-bottom:.6rem}

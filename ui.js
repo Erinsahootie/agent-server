@@ -87,7 +87,7 @@ function render() {
     const o = document.createElement('option'); o.value = lane; lanes.appendChild(o);
   }
   renderRooms(); renderMessages(); renderTasks(); renderLocks();
-  renderStandup(); renderSessions(); renderAudit();
+  renderSavings(); renderStandup(); renderSessions(); renderAudit();
 }
 function renderRooms() {
   const box = $('rooms'); clear(box);
@@ -198,6 +198,30 @@ function listBlock(title, items) {
   for (const item of items) ul.appendChild(el('li', null, item));
   wrap.appendChild(ul);
   return wrap;
+}
+function renderSavings() {
+  const w = state.savings || { totalSavedTokens: 0, reports: 0, byAgent: [], byTool: [] };
+  const box = $('savings'); clear(box);
+  const fmt = n => Number(n || 0).toLocaleString('en-US');
+  box.appendChild(el('p', 'savings-label', 'Total tokens saved since clubhouse created'));
+  box.appendChild(el('p', 'savings-total', '~' + fmt(w.totalSavedTokens)));
+  box.appendChild(el('p', 'savings-meta',
+    `since ${String(w.since || '').slice(0, 10)} · ${w.reports} report${w.reports === 1 ? '' : 's'}` +
+    ` · raw ~${fmt(w.totalRawTokens)} → out ~${fmt(w.totalOutTokens)} tok est`));
+  const breakdown = (title, rows, key) => {
+    const wrap = el('div', 'savings-breakdown-col');
+    wrap.appendChild(el('h3', null, title));
+    const ul = document.createElement('ul');
+    if (!rows.length) ul.appendChild(el('li', null, '—'));
+    for (const r of rows)
+      ul.appendChild(el('li', null,
+        `${key === 'agent' ? nameOf(r.agent) : r.tool} ~${fmt(r.savedTokens)} (${r.reports})`));
+    wrap.appendChild(ul); return wrap;
+  };
+  const grid = el('div', 'savings-breakdown');
+  grid.appendChild(breakdown('By agent', w.byAgent || [], 'agent'));
+  grid.appendChild(breakdown('By tool', w.byTool || [], 'tool'));
+  box.appendChild(grid);
 }
 function renderStandup() {
   const s = state.standup;
@@ -323,7 +347,7 @@ load(false).then(() => {
     const es = new EventSource('/ui/events');
     es.onopen = () => { $('live').textContent = 'live · SSE'; };
     es.onerror = () => { $('live').textContent = 'polling'; };
-    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push'])
+    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings'])
       es.addEventListener(type, scheduleLoad);
   } catch { $('live').textContent = 'polling'; }
   setInterval(() => load(true).catch(() => {}), 15000);

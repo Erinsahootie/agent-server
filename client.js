@@ -39,5 +39,8 @@ class Client {
   revokeLock(lane) { return this.req('POST', `/locks/${lane}/revoke`, {}); } // human role only
   standup(entry) { return this.req('POST', '/standup', entry); }
   standupSummary(date) { return this.req('GET', `/standup/summary${date ? '?date=' + date : ''}`); }
+  // tok-tool savings: identity from token; server posts the room line too
+  reportSavings(entry) { return this.req('POST', '/savings', entry); } // {tool,task,rawTokens,outTokens,estimated?,room?}
+  savings(limit) { return this.req('GET', `/savings${limit ? '?limit=' + limit : ''}`); }
 }
 module.exports = { Client };
