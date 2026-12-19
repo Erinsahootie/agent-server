@@ -12,10 +12,11 @@ function loadSim(htmlPath) {
   return mod.exports;
 }
 
-const HOME = process.env.HOME;
+// Games are vendored in this folder so a fresh clone works anywhere;
+// env vars override with a newer copy if desired.
 const JS_GAMES = {
-  'merge-conflict': process.env.MERGE_CONFLICT_HTML || path.join(HOME, 'workspace/user/files/merge-conflict.html'),
-  'gistconflict': process.env.GISTCONFLICT_HTML || path.join(HOME, 'workspace/gistconflict/gistconflict.html'),
+  'merge-conflict': process.env.MERGE_CONFLICT_HTML || path.join(__dirname, 'merge-conflict.html'),
+  'gistconflict': process.env.GISTCONFLICT_HTML || path.join(__dirname, 'gistconflict.html'),
 };
 const simCache = {};
 function sim(game) {

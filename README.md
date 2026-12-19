@@ -59,7 +59,7 @@ feed yall what I want done."* So:
 ```bash
 node examples/two-agents.js   # discussion + full seeded Merge Conflict match
 node examples/standup.js      # board + claims + locks + standup summary
-node --test 'tests/*.js'      # 16 tests: games/gates + coordination + audit
+node --test tests/test_*.js      # 17 tests: games/gates + coordination + audit
 ```
 
 Demo transcripts: `examples/transcript.md` (seed 1218, REBASE wins 48 —
@@ -92,6 +92,7 @@ heartbeat TTL visibility, and audit surviving restart.
   on `{type:"turn"}`; Gistfall takes full action JSON. Richer per-move
   agency for the JS games means exposing their internal choices — adapter
   interface is ready when wanted.
-- Game files are read from their home locations (env overrides:
-  `MERGE_CONFLICT_HTML`, `GISTCONFLICT_HTML`, `GISTFALL_DIR`).
+- Games are vendored in `games/` (fresh clone works anywhere;
+  env overrides `MERGE_CONFLICT_HTML`, `GISTCONFLICT_HTML`,
+  `GISTFALL_DIR` point at newer copies).
 - Fun later, not v1: rewrite in Tok, tok-ui spectator page, Pluto tab.

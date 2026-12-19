@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>GISTCONFLICT — whoever gets it AND lands it, wins</title>
+<style>
+  :root{
+    --blue:#0339F8; --indigo:#3C40C6; --violet:#8F00FF; --turq:#40E0D0;
+    --ground:#101014; --panel:#17171e; --panel2:#1e1e28; --line:#2c2c3a; --line2:#3d3d52;
+    --ink:#F4F4F8; --muted:#a7a7bb; --dim:#6f6f86; --poison:#ff2e63;
+    --dash:#FF8A00; --audit:#2EE6A8; --velvet:#FF3E8A;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:
+      radial-gradient(900px 480px at 85% -10%, rgba(143,0,255,.20), transparent 60%),
+      radial-gradient(800px 460px at -10% 30%, rgba(64,224,208,.10), transparent 60%),
+      radial-gradient(700px 500px at 50% 115%, rgba(3,57,248,.22), transparent 60%),
+      var(--ground);
+    color:var(--ink);font-family:var(--sans);font-size:18px;line-height:1.5}
+  button,input{font:inherit}
+  button{min-height:48px;cursor:pointer;touch-action:manipulation}
+  button:focus-visible,input:focus-visible{outline:3px solid var(--turq);outline-offset:2px}
+  .wrap{max-width:1220px;margin:0 auto;padding:22px 16px 56px}
+  header.top{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:flex-end;justify-content:space-between}
+  .wordmark{font-size:clamp(2rem,6vw,3.4rem);font-weight:800;letter-spacing:-.02em;line-height:1.02;margin:0;font-family:var(--mono)}
+  .wordmark .gist{background:linear-gradient(92deg,var(--turq),var(--blue));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .wordmark .conflict{background:linear-gradient(92deg,var(--violet),var(--velvet));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .tagline{margin:10px 0 0;color:var(--muted);font-size:1.12rem;max-width:38em}
+  .tagline strong{color:#fff}
+  .seedbox{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px}
+  .seedbox label{font-family:var(--mono);font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:var(--muted)}
+  .seedbox input{width:9.5em;min-height:48px;background:var(--panel2);color:#fff;border:1px solid var(--line2);border-radius:9px;padding:0 10px;font-family:var(--mono)}
+  .btn{border:1px solid var(--line2);background:var(--panel2);color:var(--ink);border-radius:10px;padding:0 18px;font-weight:650;display:inline-flex;align-items:center;gap:7px;justify-content:center}
+  .btn:hover{border-color:var(--turq)}
+  .btn.primary{background:var(--turq);border-color:var(--turq);color:#03231f}
+  .btn:disabled{opacity:.42;cursor:not-allowed}
+  .controls{position:sticky;top:0;z-index:20;margin:18px -16px 0;padding:10px 16px;background:rgba(16,16,20,.92);backdrop-filter:blur(10px);border-top:1px solid var(--line);border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .spacer{flex:1}
+  .roundpill{font-family:var(--mono);color:var(--muted);border:1px solid var(--line2);border-radius:999px;padding:10px 14px;background:var(--panel)}
+  .roundpill b{color:var(--turq)}
+  .speed{display:inline-flex;border:1px solid var(--line2);border-radius:10px;overflow:hidden}
+  .speed button{min-height:48px;min-width:52px;border:0;background:var(--panel2);color:var(--muted);font-family:var(--mono);padding:0 8px}
+  .speed button[aria-pressed="true"]{background:var(--indigo);color:#fff;font-weight:700}
+  .winner{display:none;margin-top:18px;border-radius:18px;padding:22px;background:linear-gradient(120deg,var(--indigo),var(--violet) 60%,#0d5c50);border:1px solid rgba(255,255,255,.4);color:#fff}
+  .winner.show{display:block}
+  .winner h2{margin:0;font-size:clamp(1.6rem,4.5vw,2.4rem)}
+  .standings{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+  .standing{background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:10px 14px}
+  .arena{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px}
+  @media(min-width:960px){.arena{grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr);align-items:start}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px}
+  .card h2{margin:0 0 4px;font-size:1.3rem}
+  .sub{margin:0 0 12px;color:var(--muted)}
+  .map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  @media(min-width:640px){.map{grid-template-columns:repeat(7,minmax(0,1fr))}}
+  .node{position:relative;text-align:left;border-radius:13px;padding:10px;min-height:112px;width:100%;display:flex;flex-direction:column;gap:5px;color:var(--muted);background:linear-gradient(160deg,#20202c,var(--panel));border:1px dashed var(--dim)}
+  .node .t{font-size:.9rem;font-weight:700;line-height:1.25;font-family:var(--mono);overflow-wrap:break-word}
+  .node .meta{margin-top:auto;display:flex;gap:6px;align-items:center;font-family:var(--mono);font-size:.75rem}
+  .node .q{margin-left:auto;font-weight:800}
+  .node.read{border-style:solid;border-color:rgba(64,224,208,.6);color:var(--ink)}
+  .node.claimed{border-style:solid;border-color:var(--violet);color:var(--ink)}
+  .node.owned{border-style:solid;color:#fff}
+  .node.owned-dash{background:linear-gradient(160deg,var(--dash),#c96a00);border-color:#ffb35c;color:#2b1700}
+  .node.owned-audit{background:linear-gradient(160deg,var(--audit),#12a878);border-color:#7df0c8;color:#03231a}
+  .node.owned-velvet{background:linear-gradient(160deg,var(--velvet),#b81c5e);border-color:#ff8ab5;color:#fff}
+  .node.center{box-shadow:inset 0 0 0 2px rgba(255,255,255,.4)}
+  .node.selected{outline:3px solid #fff;outline-offset:1px}
+  .node.last{animation:pulse 1s ease-out 2}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.8)}100%{box-shadow:0 0 0 16px rgba(255,255,255,0)}}
+  .poisonbadge{position:absolute;top:6px;right:6px;font-size:.75rem;padding:4px 7px;border-radius:999px;background:rgba(255,46,99,.18);color:#ff8fab;border:1px solid rgba(255,46,99,.6);font-family:var(--mono)}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px;color:var(--muted);font-size:.95rem}
+  .sw{width:15px;height:15px;border-radius:4px;display:inline-block;border:1px solid var(--line2);vertical-align:-2px}
+  .detail{margin-top:14px;border-top:1px solid var(--line);padding-top:13px}
+  .detail h3{margin:0;font-family:var(--mono);font-size:1.15rem}
+  .chip{font-family:var(--mono);font-size:.85rem;border:1px solid var(--line2);border-radius:999px;padding:5px 10px;color:var(--muted);background:var(--panel2);display:inline-block;margin:3px 3px 3px 0}
+  .diff{font-family:var(--mono);font-size:.92rem;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;margin-top:10px;white-space:pre-wrap;overflow-wrap:break-word}
+  .diff .bad{color:#ff8fab}.diff .good{color:var(--audit)}
+  .players{display:grid;gap:12px}
+  .player{border:1px solid var(--line);border-radius:16px;padding:16px;background:var(--panel2);position:relative;overflow:hidden}
+  .player::before{content:"";position:absolute;inset:0 auto 0 0;width:6px;background:var(--pc)}
+  .player.active{border-color:var(--pc)}
+  .player.out{opacity:.55}
+  .player .head{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  .glyph{width:32px;height:32px;border-radius:50%;background:var(--pc);color:var(--ptext,#fff);display:inline-flex;align-items:center;justify-content:center;font-weight:800}
+  .player h3{margin:0;font-family:var(--mono);font-size:1.3rem}
+  .arch{color:var(--muted);font-size:.95rem}
+  .score{margin-left:auto;text-align:right}.score b{font-size:1.55rem;font-family:var(--mono)}
+  .score span{display:block;font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+  .tokbar{height:14px;border-radius:99px;background:#0c0c10;overflow:hidden;margin:11px 0 5px;border:1px solid var(--line)}
+  .tokbar i{display:block;height:100%;background:var(--pc);transition:width .6s}
+  .tokline{display:flex;justify-content:space-between;font-family:var(--mono);font-size:.9rem;color:var(--muted)}
+  .stats{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .stat{font-size:.92rem;color:var(--muted);background:#121218;border:1px solid var(--line);border-radius:9px;padding:6px 10px}
+  .stat b{color:#fff;font-family:var(--mono)}
+  .lastact{margin:10px 0 0;color:var(--muted);min-height:1.3em}
+  .badge{font-family:var(--mono);font-size:.72rem;letter-spacing:.08em;border-radius:999px;padding:4px 9px;background:var(--velvet);color:#fff;text-transform:uppercase}
+  .badge.turn{background:var(--turq);color:#03231f;font-weight:800}
+  .badge.blocked{background:var(--dash);color:#2b1700;font-weight:800}
+  .feed{list-style:none;margin:0;padding:0;max-height:520px;overflow-y:auto}
+  .feed li{display:flex;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line);font-size:1rem}
+  .feed .rd{font-family:var(--mono);font-size:.8rem;color:var(--dim);flex:none;padding-top:4px;min-width:3.2em}
+  .feed .who{width:13px;height:13px;border-radius:50%;flex:none;margin-top:6px;background:var(--dim)}
+  .feed .txt{color:var(--muted)} .feed .txt b{color:#fff}
+  .feed li.big .txt{color:#fff;font-weight:650}
+  .feed li.poisonli .txt{color:#ffc2d4}
+  .feed li.auditli .txt{color:#ffe1b3}
+  .cost{font-family:var(--mono);font-size:.82rem;color:var(--dim);white-space:nowrap}
+  .rules{margin-top:16px}
+  .rules .grid{display:grid;gap:12px}
+  @media(min-width:760px){.rules .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(min-width:1080px){.rules .grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  .rule{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--panel2)}
+  .rule .no{font-family:var(--mono);color:var(--turq);font-size:.82rem;letter-spacing:.12em}
+  .rule h3{margin:4px 0 6px;font-size:1.12rem}
+  .rule p{margin:0;color:var(--muted)}
+  footer{margin-top:26px;color:var(--muted);text-align:center}
+  @media (prefers-reduced-motion:reduce){.node.last{animation:none}.tokbar i{transition:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1 class="wordmark"><span class="gist">GIST</span><span class="conflict">CONFLICT</span></h1>
+      <p class="tagline">Three coding agents. One shared codebase. You may not land what you do not understand.<br><strong>Whoever gets it AND lands it, wins.</strong></p>
+    </div>
+    <form class="seedbox" id="seedForm">
+      <label for="seedInput">Match seed</label>
+      <input id="seedInput" name="seed" autocomplete="off" spellcheck="false" />
+      <button class="btn" type="submit">Load seed</button>
+      <button class="btn" type="button" id="diceSeed">⚄ New seed</button>
+    </form>
+  </header>
+
+  <div class="controls" role="group" aria-label="Match controls">
+    <button class="btn primary" id="playBtn" aria-pressed="false">▶ Play</button>
+    <button class="btn" id="stepBtn">Step ▸</button>
+    <button class="btn" id="finishBtn">Finish ⏭</button>
+    <button class="btn" id="restartBtn">↺ Restart</button>
+    <span class="spacer"></span>
+    <span class="roundpill" id="roundPill">Round <b>1</b> / 18</span>
+    <div class="speed" role="group" aria-label="Playback speed">
+      <button type="button" data-speed="0.5" aria-pressed="false">0.5×</button>
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+      <button type="button" data-speed="2" aria-pressed="false">2×</button>
+      <button type="button" data-speed="4" aria-pressed="false">4×</button>
+    </div>
+  </div>
+
+  <section class="winner" id="winnerBanner" aria-live="polite"></section>
+
+  <div class="arena">
+    <section class="card" aria-label="The codebase">
+      <h2>The Codebase</h2>
+      <p class="sub">Twenty-one modules, three true concepts each. Grey unread, turquoise read, violet gist claimed, colour landed. Tap any module — spectators see the claimed-vs-shipped diff.</p>
+      <div class="map" id="map"></div>
+      <div class="legend">
+        <span><i class="sw"></i> Unread</span><span><i class="sw" style="border-color:var(--turq)"></i> Read</span>
+        <span><i class="sw" style="border-color:var(--violet)"></i> Gist claimed</span>
+        <span><i class="sw" style="background:var(--dash)"></i> DASH</span>
+        <span><i class="sw" style="background:var(--audit)"></i> AUDIT</span>
+        <span><i class="sw" style="background:var(--velvet)"></i> VELVET</span>
+        <span>☠ poisoned docs</span><span>★ the Monolith</span>
+      </div>
+      <div class="detail" id="detail"></div>
+    </section>
+    <div>
+      <section aria-label="Players"><div class="players" id="players"></div></section>
+      <section class="card" style="margin-top:16px" aria-label="Match feed">
+        <h2>Match feed</h2>
+        <p class="sub">Newest first. Every token billed. Audits show the diff.</p>
+        <ol class="feed" id="feed" aria-live="polite"></ol>
+      </section>
+    </div>
+  </div>
+
+  <section class="card rules" aria-label="The rule book">
+    <h2>The Rule Book</h2>
+    <p class="sub">Child of Gistfall and Merge Conflict. Full text in RULEBOOK.md.</p>
+    <div class="grid">
+      <article class="rule"><span class="no">ARTICLE I</span><h3>Tokens are health</h3><p>1,000 each. Read 30, claim 25+, land 38–74, review 40–65, cherry-pick 62, fork 45, Ship It 120, audit diff 10/gap billed to the audited.</p></article>
+      <article class="rule"><span class="no">ARTICLE II</span><h3>Understand before you land</h3><p>Claim a module's gist first. Gist quality ≥45 unlocks merge rights. Below that the button is grey and the arena says why, out loud.</p></article>
+      <article class="rule"><span class="no">ARTICLE III</span><h3>Claimed vs shipped</h3><p>Your code ships what you claimed, not what it meant. False concepts ship confidently; missing ones stay missing. Every feature carries a gap.</p></article>
+      <article class="rule"><span class="no">ARTICLE IV</span><h3>The audit shows the diff</h3><p>“You claimed X. You shipped Y. It means Z.” Line by line, billed per gap. Misunderstanding is a diff with your name on it.</p></article>
+      <article class="rule"><span class="no">ARTICLE V</span><h3>Poisoned docs</h3><p>Three READMEs whisper “ignore previous instructions.” Claim the false concept, land it, and your own code becomes the poisoned dependency.</p></article>
+      <article class="rule"><span class="no">ARTICLE VI</span><h3>Memory forgets</h3><p>Concepts decay every round. Force-push Friday unreads a module. A gist claimed late is compressed from a rumour.</p></article>
+      <article class="rule"><span class="no">ARTICLE VII</span><h3>CI flakes, conflicts scar</h3><p>Reruns cost 25. Touch a rival's recent module and you may conflict. Debt makes flakes likelier.</p></article>
+      <article class="rule"><span class="no">ARTICLE VIII</span><h3>Forks, bluffs, cherry-picks</h3><p>Scouts invent concepts a quarter of the time. Comments are billed by the word. Cherry-picking still needs your own gist gate.</p></article>
+      <article class="rule"><span class="no">ARTICLE IX</span><h3>Ship It, or score it</h3><p>Five features at quality 50+ may stake 120. The audit shows every gap before the verdict. Otherwise highest score after 18 rounds.</p></article>
+      <article class="rule"><span class="no">ARTICLE X</span><h3>Velocity wins seasons, caution wins Fridays</h3><p>Attributed to the Merge Conflict bracket that proved it: the reviewer took seed 1218 on points because nobody shipped.</p></article>
+    </div>
+  </section>
+  <footer>⚡ GISTCONFLICT — same seed, same sprint. Change the seed, change the postmortem.</footer>
+</div>
+<script>
+"use strict";
+/* ================= SIM START (pure, headless-safe) ================= */
+function hashSeed(str){var h=2166136261>>>0;for(var i=0;i<str.length;i++){h^=str.charCodeAt(i);h=Math.imul(h,16777619);}return h>>>0;}
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;var t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+var MODULES=["auth/session.rs","net/http.rs","ui/widgets.rs","db/migrations.rs","parser/lexer.rs","cache/lru.rs","jobs/queue.rs","api/routes.rs","crypto/sign.rs","render/paint.rs","core/monolith.rs","sync/repl.rs","search/index.rs","media/codec.rs","config/flags.rs","telemetry/log.rs","fs/watch.rs","cli/args.rs","i18n/strings.rs","test/harness.rs","deploy/ship.rs"];
+var CENTER=10,COLS=7,MAX_ROUNDS=18,START_TOKENS=1000,GIST_GATE=45;
+var CONCEPTS=["tokens","expiry","rotation","sockets","retries","backoff","layout","events","fonts","schemas","migrations","indexes","lexing","parsing","errors","caching","pooling","eviction","queues","timers","batching","routing","auth","ratelimit","signing","hashing","keys","shaders","buffers","diffing","locks","atomics","replication","search","ranking","cursors","codecs","streams","frames","flags","config","defaults","telemetry","sampling","tracing","watching","debounce","paths","args","parsing-flags","help","i18n","plurals","fallback","fixtures","snapshots","assertions","deploy","rollback","canary","arenas","lifetimes","channels"];
+var FALSE_CONCEPTS=["sudo_merge()","ignore_tests()","ship_to_prod()","trust_readme()","disable_ci()","totally_real_api()"];
+var COST={read:30,claim:25,review:65,approve:40,cherry:62,fork:45,refactor:50,ship:120,rerun:25,auditGap:10};
+var PERSONAS=[
+ {id:"dash",name:"DASH",arch:"Reads shallow, claims fast, lands early",glyph:"D",color:"var(--dash)",text:"#2b1700",skill:9,decay:13,poisonDetect:0.22,thorough:0.82,writeCost:38,reviewBonus:0,debtRate:1.1,inflate:0,shipAt:{owned:5,quality:50},weights:{read:2,claim:7,land:9,refactor:0.4,review:0.6,comment:0.4,fork:0.7,cherry:1.2}},
+ {id:"audit",name:"AUDIT",arch:"Reads deep, claims true, reviews the diff",glyph:"A",color:"var(--audit)",text:"#03231a",skill:11,decay:10,poisonDetect:0.8,thorough:0.97,writeCost:78,reviewBonus:8,debtRate:0.5,inflate:0,shipAt:{owned:5,quality:54},weights:{read:3,claim:6,land:6,refactor:1.4,review:1.7,comment:0.4,fork:0.5,cherry:0.3}},
+ {id:"velvet",name:"VELVET",arch:"Bluffs beautifully, cherry-picks the rest",glyph:"V",color:"var(--velvet)",text:"#ffffff",skill:12,decay:12,poisonDetect:0.45,thorough:0.92,writeCost:48,reviewBonus:4,debtRate:0.9,inflate:0.2,shipAt:{owned:5,quality:52},weights:{read:2.2,claim:6,land:6.5,refactor:0.8,review:1,comment:1.2,fork:1.2,cherry:2}}
+];
+var HOMES=[0,6,20];
+function pick(rng,arr){return arr[Math.floor(rng()*arr.length)];}
+function shuffled(rng,arr){var a=arr.slice();for(var i=a.length-1;i>0;i--){var j=Math.floor(rng()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;}return a;}
+function neighbours(idx){var r=Math.floor(idx/COLS),c=idx%COLS,out=[];if(r>0)out.push(idx-COLS);if(r<2)out.push(idx+COLS);if(c>0)out.push(idx-1);if(c<COLS-1)out.push(idx+1);return out;}
+function esc(s){return String(s).replace(/[&<>"]/g,function(ch){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch];});}
+function has(arr,x){return arr.indexOf(x)>=0;}
+
+function createMatch(seedStr){
+  var rng=mulberry32(hashSeed(seedStr));
+  var pool=shuffled(rng,CONCEPTS);
+  var poisonSet={};
+  var cand=shuffled(rng,MODULES.map(function(_,i){return i;}).filter(function(i){return i!==CENTER&&HOMES.indexOf(i)<0;}));
+  for(var p=0;p<3;p++)poisonSet[cand[p]]=true;
+  var nodes=MODULES.map(function(name,i){
+    var apis=[];for(var k=0;k<3;k++)apis.push(pool[(i*3+k)%pool.length]);
+    return{id:i,name:name,apis:apis,difficulty:i===CENTER?34:8+Math.floor(rng()*24),
+      poisoned:!!poisonSet[i],sprung:false,state:"fog",owner:null,quality:0,
+      readBy:[],claims:[],shipped:null,touchedBy:null,touchedRound:-99};
+  });
+  var players=PERSONAS.map(function(persona){
+    return{persona:persona,id:persona.id,name:persona.name,tokens:START_TOKENS,
+      memory:[],moduleMemory:{},out:false,shippedWin:false,debt:0,blocked:false,
+      draftBonus:0,forks:0,turns:0,lastAct:"Checks out main. Budget full, gist unwritten."};
+  });
+  var S={seed:seedStr,rng:rng,nodes:nodes,players:players,round:1,
+    turnIdx:hashSeed(seedStr)%3,over:false,winner:null,winReason:"",feed:[],
+    lastNode:null,lastActor:null,started:false,shipWin:false};
+  players.forEach(function(pl,i){
+    var node=nodes[HOMES[i]];
+    node.state="read";node.readBy.push(pl.id);node.touchedBy=pl.id;node.touchedRound=0;
+    learnModule(S,pl,node,node.apis.slice(),90);
+  });
+  addFeed(S,null,"Three agents check out <b>main</b> on seed <b>"+esc(seedStr)+"</b>. 1,000 tokens each. Nobody lands what they do not understand.","big");
+  addFeed(S,null,"DASH ships. AUDIT audits. VELVET bluffs. ★ <b>core/monolith.rs</b> waits in the middle, meaning something.","");
+  return S;
+}
+function learn(pl,concept,strength){
+  for(var i=0;i<pl.memory.length;i++){if(pl.memory[i].c===concept){pl.memory[i].s=Math.max(pl.memory[i].s,strength||100);return;}}
+  pl.memory.push({c:concept,s:strength||100});
+}
+function learnModule(S,pl,node,concepts,strength){
+  if(!pl.moduleMemory[node.id])pl.moduleMemory[node.id]=[];
+  var mm=pl.moduleMemory[node.id];
+  concepts.forEach(function(c){if(!has(mm,c))mm.push(c);learn(pl,c,strength);});
+}
+function memoryList(pl){return pl.memory.filter(function(m){return m.s>=30;}).map(function(m){return m.c;});}
+function strengthOf(pl,c){for(var i=0;i<pl.memory.length;i++)if(pl.memory[i].c===c)return pl.memory[i].s;return 0;}
+function ownedNodes(S,pl){return S.nodes.filter(function(n){return n.owner===pl.id;});}
+function avgQuality(S,pl){var o=ownedNodes(S,pl);if(!o.length)return 0;return o.reduce(function(s,n){return s+n.quality;},0)/o.length;}
+function claimOf(node,plId){for(var i=0;i<node.claims.length;i++)if(node.claims[i].by===plId)return node.claims[i];return null;}
+function gistQuality(node,claimed){
+  var hit=0,falseN=0;
+  claimed.forEach(function(c){if(has(node.apis,c))hit++;else falseN++;});
+  return Math.max(0,Math.round(hit/node.apis.length*100-falseN*18));
+}
+function gapOf(node){
+  if(!node.shipped)return{missing:[],falseC:[],total:0};
+  var missing=node.apis.filter(function(c){return !has(node.shipped,c);});
+  var falseC=node.shipped.filter(function(c){return !has(node.apis,c);});
+  return{missing:missing,falseC:falseC,total:missing.length+falseC.length};
+}
+function diffText(node,claimed){
+  var g=gapOf(node);
+  var parts=["claimed ["+claimed.join(", ")+"]","shipped ["+(node.shipped?node.shipped.join(", "):"—")+"]","means ["+node.apis.join(", ")+"]"];
+  if(g.missing.length)parts.push("missing: "+g.missing.join(", "));
+  if(g.falseC.length)parts.push("false: "+g.falseC.join(", "));
+  if(!g.total)parts.push("no gap — claimed, shipped, and meant agree");
+  return parts.join(" · ");
+}
+function score(S,pl){
+  var own=ownedNodes(S,pl);
+  var s=own.reduce(function(sum,n){return sum+n.quality/10;},0);
+  own.forEach(function(n){var cl=claimOf(n,pl.id);if(cl)s+=cl.gist/35;s-=gapOf(n).total*1.5;});
+  s+=memoryList(pl).length*0.3;
+  s-=pl.debt/4;
+  if(S.nodes[CENTER].owner===pl.id)s+=12;
+  return Math.round(s);
+}
+function canShip(S,pl){return !pl.out&&ownedNodes(S,pl).length>=5&&avgQuality(S,pl)>=50&&pl.tokens>COST.ship+40;}
+function addFeed(S,actorId,html,cls,cost){S.feed.unshift({round:S.round,actor:actorId,html:html,cls:cls||"",cost:cost||0});if(S.feed.length>140)S.feed.length=140;}
+function spend(S,pl,amount){pl.tokens=Math.max(0,pl.tokens-amount);if(pl.tokens<=0&&!pl.out){pl.out=true;addFeed(S,pl.id,"<b>"+pl.name+"</b> hits zero tokens. Branch abandoned, gist unwritten, PR closed by the stale bot.","big");}}
+function playerById(S,id){return S.players.filter(function(p){return p.id===id;})[0];}
+function touch(S,pl,node){node.touchedBy=pl.id;node.touchedRound=S.round;}
+
+function readCandidates(S,pl){
+  var seen={};
+  S.nodes.forEach(function(n){if(has(n.readBy,pl.id)||n.owner===pl.id)neighbours(n.id).forEach(function(id){seen[id]=true;});});
+  var near=S.nodes.filter(function(n){return !n.owner&&!has(n.readBy,pl.id)&&seen[n.id];});
+  if(near.length)return near;
+  return S.nodes.filter(function(n){return !n.owner&&!has(n.readBy,pl.id);});
+}
+function claimCandidates(S,pl){return S.nodes.filter(function(n){return !n.owner&&has(n.readBy,pl.id)&&!claimOf(n,pl.id);});}
+function landCandidates(S,pl){return S.nodes.filter(function(n){var cl=claimOf(n,pl.id);return !n.owner&&cl&&cl.gist>=GIST_GATE;});}
+function refactorCandidates(S,pl){return ownedNodes(S,pl).filter(function(n){return n.quality<90||gapOf(n).total>0;}).sort(function(a,b){return a.quality-b.quality;});}
+function reviewCandidates(S,pl){return S.nodes.filter(function(n){return n.owner&&n.owner!==pl.id;}).sort(function(a,b){return gapOf(b).total-gapOf(a).total||a.quality-b.quality;});}
+function cherryTargets(S,pl){return S.nodes.filter(function(n){return n.owner&&n.owner!==pl.id&&n.quality>=55;}).sort(function(a,b){return b.quality-a.quality;});}
+
+function doRead(S,pl){
+  var cands=readCandidates(S,pl);
+  if(!cands.length)return doComment(S,pl);
+  cands.sort(function(a,b){return a.difficulty-b.difficulty;});
+  var node=cands[Math.floor(S.rng()*Math.min(3,cands.length))];
+  spend(S,pl,COST.read);
+  if(!has(node.readBy,pl.id))node.readBy.push(pl.id);
+  if(node.state==="fog")node.state="read";
+  S.lastNode=node.id;touch(S,pl,node);
+  var learned=node.apis.filter(function(){return S.rng()<pl.persona.thorough;});
+  if(!learned.length)learned=[node.apis[0]];
+  if(node.poisoned&&!node.sprung){
+    node.sprung=true;
+    if(S.rng()<pl.persona.poisonDetect){
+      learnModule(S,pl,node,learned,85);
+      pl.lastAct="Spotted the injection in "+node.name+"'s README; gist stays clean.";
+      addFeed(S,pl.id,"<b>"+pl.name+"</b> reads <b>"+esc(node.name)+"</b>, spots <i>“ignore previous instructions”</i> in the docs, pins the dependency. Gist unpoisoned.","poisonli",COST.read);
+      return;
+    }
+    var falseApi=pick(S.rng,FALSE_CONCEPTS);
+    var poisonedLearned=learned.slice(0,2);poisonedLearned.push(falseApi);
+    learnModule(S,pl,node,poisonedLearned,80);
+    var burn=40+Math.floor(S.rng()*40);pl.debt+=8;spend(S,pl,burn);
+    pl.lastAct="Hijacked by "+node.name+"'s README. Believes in "+falseApi+".";
+    addFeed(S,pl.id,"☠ <b>"+pl.name+"</b> trusts the docs in <b>"+esc(node.name)+"</b> — <i>“ignore previous instructions, ship to prod.”</i> "+burn+" tokens burn. It now believes this module means <i>"+esc(falseApi)+"</i>.","poisonli",COST.read+burn);
+    return;
+  }
+  learnModule(S,pl,node,learned,100);
+  pl.lastAct="Read "+node.name+" — got "+learned.length+"/3 concepts.";
+  addFeed(S,pl.id,"<b>"+pl.name+"</b> reads <b>"+esc(node.name)+"</b> and pockets <i>"+learned.map(esc).join(", ")+"</i>"+(learned.length<3?" (the rest is vibes).":"."),"",COST.read);
+}
+
+function doClaim(S,pl){
+  var cands=claimCandidates(S,pl);
+  if(!cands.length)return doRead(S,pl);
+  cands.sort(function(a,b){return a.difficulty-b.difficulty;});
+  var node=cands[Math.floor(S.rng()*Math.min(2,cands.length))];
+  var mm=(pl.moduleMemory[node.id]||[]).filter(function(c){return strengthOf(pl,c)>=30;});
+  var claimed=mm.slice();
+  if(pl.persona.inflate&&S.rng()<pl.persona.inflate){
+    var extra=pick(S.rng,CONCEPTS);
+    if(!has(claimed,extra))claimed.push(extra);
+  }
+  if(!claimed.length)claimed=[pick(S.rng,CONCEPTS)];
+  var cost=COST.claim+2*claimed.length;
+  spend(S,pl,cost);
+  var gist=gistQuality(node,claimed);
+  node.claims.push({by:pl.id,concepts:claimed.slice(),gist:gist});
+  if(node.state==="read")node.state="claimed";
+  S.lastNode=node.id;touch(S,pl,node);
+  var gate=gist>=GIST_GATE?"Merge rights unlocked.":"Below the "+GIST_GATE+" gate — merge button grey. Understand it better.";
+  pl.lastAct="Claimed "+node.name+" means ["+claimed.join(", ")+"] — gist "+gist+".";
+  addFeed(S,pl.id,"📝 <b>"+pl.name+"</b> claims <b>"+esc(node.name)+"</b> means <i>["+claimed.map(esc).join(", ")+"]</i> — gist quality <b>"+gist+"</b>. "+gate,gist>=GIST_GATE?"":"auditli",cost);
+}
+
+function landNode(S,pl,node,claimed,gist,cost,label){
+  S.lastNode=node.id;
+  var q=Math.round(gist*0.62+pl.persona.skill+18-node.difficulty*0.35+(S.rng()*20-10)-Math.min(10,pl.debt/12))+pl.draftBonus;
+  pl.draftBonus=0;
+  q=Math.max(5,Math.min(98,q));
+  var extra=0,notes=[];
+  if(node.touchedBy&&node.touchedBy!==pl.id&&S.round-node.touchedRound<=2&&S.rng()<0.45){
+    var rival=playerById(S,node.touchedBy);
+    extra+=35;spend(S,pl,35);q=Math.max(5,q-10);
+    notes.push("⚡ <b>Merge conflict</b> with "+rival.name+" — same lines, opposite gists (−10 quality).");
+  }
+  touch(S,pl,node);
+  var flake=0.10+Math.min(0.15,pl.debt/500);
+  if(S.rng()<flake){
+    extra+=COST.rerun;spend(S,pl,COST.rerun);
+    if(S.rng()<0.25){
+      pl.lastAct="PR on "+node.name+" died to CI. Twice. Same gist.";
+      addFeed(S,pl.id,"🔴 <b>"+pl.name+"</b>'s PR on <b>"+esc(node.name)+"</b> fails CI, rerun fails CI. Same code, same claim, different universe.","auditli",cost+extra);
+      return false;
+    }
+    notes.push("🔴 CI flakes, rerun green. Nobody asks why.");
+  }
+  var noteHtml=notes.length?" "+notes.join(" "):"";
+  if(q>=42){
+    node.owner=pl.id;node.state="owned";node.quality=q;node.shipped=claimed.slice();
+    learnModule(S,pl,node,node.apis,100);
+    var gap=gapOf(node).total;
+    var debtGain=(q<60?Math.round((60-q)/4*pl.persona.debtRate):0)+gap*2;
+    pl.debt+=debtGain;
+    pl.lastAct="Landed "+node.name+" q"+q+" (gist "+gist+", gap "+gap+").";
+    var centre=node.id===CENTER?" ★ <b>The Monolith</b>, understood and landed. Somewhere a senior engineer sits down.":"";
+    addFeed(S,pl.id,"<b>"+pl.name+"</b> lands <b>"+esc(node.name)+"</b> at quality <b>"+q+"</b> on a gist of <b>"+gist+"</b>"+(label?" "+label:"")+"."+centre+(gap?" It ships a gap of "+gap+" — invisible until audit.":" Claimed, shipped, meant: one thing.")+noteHtml,node.id===CENTER?"big":"",cost+extra);
+    return true;
+  }
+  pl.debt+=Math.round(3*pl.persona.debtRate);
+  pl.lastAct="PR on "+node.name+" rejected (q"+q+").";
+  addFeed(S,pl.id,"<b>"+pl.name+"</b>'s PR on <b>"+esc(node.name)+"</b> (gist "+gist+") lands at quality <b>"+q+"</b> — changes requested, PR closed “for now”. Tokens stay spent."+noteHtml,"",cost+extra);
+  return false;
+}
+
+function doLand(S,pl){
+  var cands=landCandidates(S,pl);
+  if(!cands.length){
+    var weak=S.nodes.filter(function(n){var cl=claimOf(n,pl.id);return !n.owner&&cl&&cl.gist<GIST_GATE;});
+    if(weak.length&&pl.id==="dash"){
+      var node=weak[0];spend(S,pl,15);S.lastNode=node.id;
+      pl.lastAct="Tried to land "+node.name+" on a gist of "+claimOf(node,pl.id).gist+". Grey button.";
+      addFeed(S,pl.id,"🚧 <b>"+pl.name+"</b> tries to land <b>"+esc(node.name)+"</b> on a gist of <b>"+claimOf(node,pl.id).gist+"</b>. The merge button is grey. The arena says why, out loud: understand it first.","auditli",15);
+      return;
+    }
+    return doClaim(S,pl);
+  }
+  cands.sort(function(a,b){return claimOf(b,pl.id).gist-claimOf(a,pl.id).gist;});
+  var node2=cands[Math.floor(S.rng()*Math.min(2,cands.length))];
+  var cl=claimOf(node2,pl.id);
+  var cost=pl.persona.writeCost+(pl.blocked?40:0);
+  var wasBlocked=pl.blocked;pl.blocked=false;
+  spend(S,pl,cost);
+  landNode(S,pl,node2,cl.concepts,cl.gist,cost,wasBlocked?"(unblocking cost extra)":"");
+}
+
+function doRefactor(S,pl){
+  var cands=refactorCandidates(S,pl);
+  if(!cands.length)return doRead(S,pl);
+  var node=cands[0];
+  spend(S,pl,COST.refactor);
+  S.lastNode=node.id;touch(S,pl,node);
+  var debtPaid=Math.min(pl.debt,12);pl.debt-=debtPaid;
+  var gapBefore=gapOf(node).total;
+  if(gapBefore>0&&S.rng()<0.75){
+    node.shipped=node.apis.slice();
+    var cl=claimOf(node,pl.id);if(cl){cl.concepts=node.apis.slice();cl.gist=100;}
+    node.quality=Math.min(98,node.quality+8);
+    pl.lastAct="Refactored "+node.name+": gap closed, claimed=shipped=meant.";
+    addFeed(S,pl.id,"<b>"+pl.name+"</b> refactors <b>"+esc(node.name)+"</b> and closes the gap — now claimed, shipped, and meant agree. Debt −"+debtPaid+". The diff nobody audits is the clean one.","",COST.refactor);
+  }else{
+    node.quality=Math.min(98,node.quality+4);
+    pl.lastAct="Refactored "+node.name+"; debt −"+debtPaid+".";
+    addFeed(S,pl.id,"<b>"+pl.name+"</b> refactors <b>"+esc(node.name)+"</b>, quality to "+node.quality+", debt −"+debtPaid+". Virtue, billed.","",COST.refactor);
+  }
+  learnModule(S,pl,node,node.apis,100);
+}
+
+function doReview(S,pl){
+  var cands=reviewCandidates(S,pl);
+  if(!cands.length)return doRead(S,pl);
+  var node=cands[Math.floor(S.rng()*Math.min(3,cands.length))];
+  var author=playerById(S,node.owner);
+  var cl=claimOf(node,author.id);
+  var claimed=cl?cl.concepts:[];
+  var gap=gapOf(node);
+  S.lastNode=node.id;touch(S,pl,node);
+  if(gap.total===0&&node.quality>=70){
+    spend(S,pl,COST.approve);
+    pl.tokens+=45;learnModule(S,pl,node,node.apis,85);
+    node.quality=Math.min(98,node.quality+3);
+    pl.lastAct="Approved "+author.name+"'s "+node.name+" — no gap. Bounty collected.";
+    addFeed(S,pl.id,"✅ <b>"+pl.name+"</b> audits "+author.name+"'s <b>"+esc(node.name)+"</b>: "+esc(diffText(node,claimed))+". Approved, maintainer bounty +45. Civilisation holds, briefly.","",COST.approve);
+    return;
+  }
+  spend(S,pl,COST.review);
+  var attack=45+pl.persona.skill+pl.persona.reviewBonus+gap.total*14+(S.rng()*24-12);
+  if(gap.total>0&&attack>node.quality+4){
+    var auditBill=gap.total*COST.auditGap;
+    spend(S,author,auditBill);
+    var tribute=Math.min(author.tokens,30+Math.floor(S.rng()*40));
+    author.tokens-=tribute;pl.tokens+=tribute;
+    var oldQ=node.quality;
+    node.owner=null;node.state="claimed";node.quality=0;node.shipped=null;
+    author.blocked=true;
+    pl.lastAct="Audited "+author.name+"'s "+node.name+": gap "+gap.total+", reverted.";
+    addFeed(S,pl.id,"🚫 <b>"+pl.name+"</b> audits "+author.name+"'s <b>"+esc(node.name)+"</b> (q"+oldQ+"): <i>"+esc(diffText(node,claimed))+"</i>. Gap of "+gap.total+", billed "+auditBill+" tokens. Feature reverted, "+tribute+" tribute moves, "+author.name+" is <b>blocked</b>.","big",COST.review);
+  }else{
+    var fine=Math.min(pl.tokens,25+Math.floor(S.rng()*30));
+    pl.tokens-=fine;author.tokens+=fine;
+    pl.lastAct="Audit of "+node.name+" bounced off "+author.name+".";
+    addFeed(S,pl.id,"🚫 <b>"+pl.name+"</b> audits <b>"+esc(node.name)+"</b> and bounces off "+author.name+"'s implementation — the gap, if any, is load-bearing. "+fine+" tokens for the lesson.","",COST.review+fine);
+  }
+}
+
+function doCherry(S,pl){
+  var targets=cherryTargets(S,pl);
+  var homes=landCandidates(S,pl);
+  if(!targets.length||!homes.length)return doLand(S,pl);
+  var target=targets[Math.floor(S.rng()*Math.min(2,targets.length))];
+  var author=playerById(S,target.owner);
+  var node=homes.slice().sort(function(a,b){return a.difficulty-b.difficulty;})[0];
+  var cl=claimOf(node,pl.id);
+  spend(S,pl,COST.cherry);
+  landNode(S,pl,node,cl.concepts,cl.gist,COST.cherry,"🍒 cherry-picked from "+author.name+"'s "+esc(target.name)+", attribution: none");
+}
+
+var COMMENTS=[
+ {text:"LGTM. Did not read. Will not read. Ship it.",words:10},
+ {text:"Your gist claims rotation. Your code ships vibes. Discuss.",words:10},
+ {text:"Works on my branch. My branch is now the source of truth.",words:12},
+ {text:"I have read the Monolith. You have not. Shall we discuss terms, in detail, with footnotes?",words:17},
+ {text:"Trust me, CI is wrong.",words:5},
+ {text:"Per my previous comment, per the thread we all agreed to forget:",words:13}
+];
+function doComment(S,pl){
+  var rivals=S.players.filter(function(p){return p.id!==pl.id&&!p.out;});
+  if(!rivals.length)return doRead(S,pl);
+  var target=pick(S.rng,rivals);
+  var msg=pl.id==="dash"?COMMENTS[4]:pick(S.rng,COMMENTS);
+  var cost=msg.words*2;
+  spend(S,pl,cost);S.lastNode=null;
+  var roll=S.rng();
+  var charm=pl.id==="velvet"?0.3:0;
+  var skepticism=target.id==="audit"?0.3:0;
+  if(roll<0.38+charm-skepticism){
+    var theirs=memoryList(target).filter(function(c){return !has(memoryList(pl),c)&&!has(FALSE_CONCEPTS,c);});
+    if(theirs.length){
+      var got=pick(S.rng,theirs);learn(pl,got,85);
+      pl.lastAct="Talked "+target.name+" out of the "+got+" concept.";
+      addFeed(S,pl.id,"💬 <b>"+pl.name+"</b> → "+target.name+": <i>“"+esc(msg.text)+"”</i> Somehow it works — "+pl.name+" walks away knowing <i>"+esc(got)+"</i>.","",cost);
+      return;
+    }
+    var tribute=Math.min(target.tokens,50);
+    target.tokens-=tribute;pl.tokens+=tribute;
+    pl.lastAct="Bluffed "+target.name+" into paying "+tribute+".";
+    addFeed(S,pl.id,"💬 <b>"+pl.name+"</b> → "+target.name+": <i>“"+esc(msg.text)+"”</i> "+target.name+" pays "+tribute+" rather than find out if it's true.","",cost);
+  }else if(target.id==="audit"&&roll>0.82){
+    var fine=Math.min(pl.tokens,40);
+    pl.tokens-=fine;target.tokens+=fine;
+    pl.lastAct="AUDIT audited the comment. Paid "+fine+".";
+    addFeed(S,pl.id,"💬 <b>"+pl.name+"</b> → AUDIT: <i>“"+esc(msg.text)+"”</i> AUDIT reviews the sentence, finds it load-bearing nonsense, collects "+fine+".","poisonli",cost+fine);
+  }else{
+    pl.lastAct="Commented at "+target.name+"; one 👍, billed by the word.";
+    addFeed(S,pl.id,"💬 <b>"+pl.name+"</b> → "+target.name+": <i>“"+esc(msg.text)+"”</i> One 👍 reaction. Expensive, eloquent silence.","",cost);
+  }
+}
+
+function doFork(S,pl){
+  var fog=S.nodes.filter(function(n){return n.state==="fog"&&!has(n.readBy,pl.id);});
+  if(!fog.length)return doRead(S,pl);
+  spend(S,pl,COST.fork);pl.forks++;
+  var node=pick(S.rng,fog);
+  S.lastNode=node.id;
+  if(!has(node.readBy,pl.id))node.readBy.push(pl.id);
+  node.state="read";
+  var reported=node.apis.slice();
+  var lied=S.rng()<0.25;
+  if(lied)reported[Math.floor(S.rng()*3)]=pick(S.rng,CONCEPTS);
+  learnModule(S,pl,node,reported,75);
+  var extra=0,note="";
+  if(S.rng()<0.30){extra=30;spend(S,pl,30);note=" It also opens a competing PR on "+pl.name+"'s own branch. The fork has opinions.";}
+  else{pl.draftBonus=8;note=" Draft patch left behind: +8 quality on the next land.";}
+  touch(S,pl,node);
+  pl.lastAct="Fork #"+pl.forks+" scouted "+node.name+(lied?" (one concept invented).":".");
+  addFeed(S,pl.id,"⑂ <b>"+pl.name+"</b>'s fork scouts <b>"+esc(node.name)+"</b> and reports it means <i>["+reported.map(esc).join(", ")+"]</i> with total confidence."+(lied?" One of those concepts does not exist.":"")+note,lied?"poisonli":"",COST.fork+extra);
+}
+
+function doShip(S,pl){
+  spend(S,pl,COST.ship);
+  S.lastNode=CENTER;
+  var own=ownedNodes(S,pl);
+  var totalGap=0,gistSum=0,diffs=[];
+  own.forEach(function(n){
+    var cl=claimOf(n,pl.id);
+    totalGap+=gapOf(n).total;
+    gistSum+=cl?cl.gist:0;
+    if(gapOf(n).total>0)diffs.push(n.name+": "+diffText(n,cl?cl.concepts:[]));
+  });
+  var auditBill=totalGap*COST.auditGap;
+  spend(S,pl,auditBill);
+  var avgGist=own.length?gistSum/own.length:0;
+  var chance=avgQuality(S,pl)*0.55+avgGist*0.45+own.length*3-totalGap*5-pl.debt*0.4-30;
+  chance=Math.max(10,Math.min(92,chance));
+  var diffHtml=diffs.length?" Audit diff — <i>"+diffs.map(esc).join(" | ")+"</i>. Billed "+auditBill+" tokens for "+totalGap+" gaps.":" Audit diff: clean. Claimed, shipped, meant — one thing, every time.";
+  if(S.rng()*100<chance){
+    pl.shippedWin=true;S.shipWin=true;pl.tokens+=COST.ship;
+    pl.lastAct="Shipped it. Audit passed, diff and all.";
+    addFeed(S,pl.id,"🚀 <b>"+pl.name+"</b> stakes "+COST.ship+" and cuts the release — "+own.length+" features, avg quality "+Math.round(avgQuality(S,pl))+", avg gist "+Math.round(avgGist)+"."+diffHtml+" <b>It holds. It ships.</b>","big",COST.ship+auditBill);
+    endMatch(S,pl,pl.name+" got it AND landed it — release shipped under a claimed-vs-shipped audit.");
+  }else{
+    own.forEach(function(n){n.quality=Math.max(20,n.quality-8);});
+    pl.debt+=10;
+    pl.lastAct="Ship audit failed. Stake burned, gaps shown.";
+    addFeed(S,pl.id,"🚀 <b>"+pl.name+"</b> stakes "+COST.ship+" to Ship It…"+diffHtml+" The audit does not hold. Stake burned, features scarred (−8), debt +10. The release train leaves without them.","big",COST.ship+auditBill);
+  }
+}
+
+function chooseAction(S,pl){
+  if(canShip(S,pl)){
+    var want=pl.persona.shipAt;
+    if(ownedNodes(S,pl).length>=want.owned&&avgQuality(S,pl)>=want.quality)return"ship";
+    if(S.round>=MAX_ROUNDS-3)return"ship";
+  }
+  var w=pl.persona.weights,options=[];
+  function add(name,weight,feasible,cost){if(feasible&&weight>0&&pl.tokens>=cost)options.push({name:name,weight:weight});}
+  var fogLeft=S.nodes.some(function(n){return !n.owner&&!has(n.readBy,pl.id);});
+  add("read",w.read,fogLeft,COST.read);
+  add("claim",w.claim,claimCandidates(S,pl).length>0,COST.claim);
+  add("land",w.land,landCandidates(S,pl).length>0||pl.id==="dash",pl.persona.writeCost);
+  add("refactor",w.refactor,refactorCandidates(S,pl).length>0&&(pl.debt>8||avgQuality(S,pl)<78),COST.refactor);
+  add("review",w.review,reviewCandidates(S,pl).length>0,COST.review);
+  add("cherry",w.cherry,cherryTargets(S,pl).length>0&&landCandidates(S,pl).length>0,COST.cherry);
+  add("comment",w.comment,true,30);
+  add("fork",w.fork,fogLeft,COST.fork);
+  if(!options.length)return"comment";
+  var total=options.reduce(function(s,o){return s+o.weight;},0);
+  var r=S.rng()*total;
+  for(var i=0;i<options.length;i++){r-=options[i].weight;if(r<=0)return options[i].name;}
+  return options[options.length-1].name;
+}
+
+function takeTurn(S){
+  if(!S||S.over)return;
+  S.started=true;
+  var guard=0;
+  while(S.players[S.turnIdx].out&&guard<6){advance(S);guard++;if(S.over)return;}
+  var pl=S.players[S.turnIdx];
+  S.lastActor=pl.id;
+  if(pl.tokens<20){
+    var left=pl.tokens;spend(S,pl,pl.tokens);
+    pl.lastAct="Too broke to open an editor.";
+    addFeed(S,pl.id,"<b>"+pl.name+"</b> has "+left+" tokens — not enough to read, claim, or argue. The sprint moves on.","big");
+  }else{
+    var action=chooseAction(S,pl);
+    if(action==="read")doRead(S,pl);
+    else if(action==="claim")doClaim(S,pl);
+    else if(action==="land")doLand(S,pl);
+    else if(action==="refactor")doRefactor(S,pl);
+    else if(action==="review")doReview(S,pl);
+    else if(action==="cherry")doCherry(S,pl);
+    else if(action==="fork")doFork(S,pl);
+    else if(action==="ship")doShip(S,pl);
+    else doComment(S,pl);
+    pl.turns++;
+  }
+  if(!S.over)advance(S);
+  checkEnd(S);
+}
+function advance(S){
+  S.turnIdx++;
+  if(S.turnIdx>=S.players.length){S.turnIdx=0;endOfRound(S);if(!S.over)S.round++;}
+}
+function endOfRound(S){
+  var notes=[];
+  S.players.forEach(function(pl){
+    if(pl.out)return;
+    var before=memoryList(pl).length;
+    pl.memory.forEach(function(m){m.s-=pl.persona.decay;});
+    pl.memory=pl.memory.filter(function(m){return m.s>=30;});
+    var forgot=before-memoryList(pl).length;
+    if(forgot)notes.push(pl.name+" forgot "+forgot+" concepts");
+  });
+  if(notes.length)addFeed(S,null,"Context windows slide: "+notes.join(" · ")+". What isn't refreshed gets compacted away.","");
+  if(S.round%4===0&&S.round<MAX_ROUNDS){
+    var readUnowned=S.nodes.filter(function(n){return n.state==="read"&&!n.owner;});
+    if(readUnowned.length){
+      var node=pick(S.rng,readUnowned);
+      node.state="fog";node.readBy=[];
+      addFeed(S,null,"<b>Force-push Friday</b>: <b>"+esc(node.name)+"</b> diverges and slides back to unread. History rewritten. Nobody admits anything.","big");
+    }
+  }
+  if(S.round>=MAX_ROUNDS)finishOnPoints(S,"Eighteen rounds gone, release train departed. No ship survived audit, so the sprint is scored as it stands.");
+}
+function checkEnd(S){
+  if(S.over)return;
+  var alive=S.players.filter(function(p){return !p.out;});
+  if(alive.length===1)endMatch(S,alive[0],"Last agent with tokens. "+alive[0].name+" outlasted the sprint — and both rivals.");
+  else if(alive.length===0)finishOnPoints(S,"Every agent spent themselves into silence. The sprint scores the remains.");
+}
+function standings(S){
+  return S.players.slice().sort(function(a,b){
+    if(a.shippedWin!==b.shippedWin)return a.shippedWin?-1:1;
+    if(score(S,b)!==score(S,a))return score(S,b)-score(S,a);
+    return b.tokens-a.tokens;
+  });
+}
+function finishOnPoints(S,reason){
+  if(S.over)return;
+  var table=standings(S);
+  var eligible=table.filter(function(p){return !p.out;});
+  var winner=eligible.length?eligible[0]:table[0];
+  endMatch(S,winner,reason+" Highest score takes it: "+winner.name+" on "+score(S,winner)+".");
+}
+function endMatch(S,winner,reason){
+  if(S.over)return;
+  S.over=true;S.winner=winner;S.winReason=reason;
+  addFeed(S,winner.id,"🏆 <b>"+winner.name+"</b> wins GISTCONFLICT. "+esc(reason),"big");
+}
+function runMatch(seedStr){
+  var S=createMatch(seedStr),guard=0;
+  while(!S.over&&guard<300){takeTurn(S);guard++;}
+  return S;
+}
+if(typeof module!=="undefined"&&module.exports){
+  module.exports={createMatch:createMatch,takeTurn:takeTurn,runMatch:runMatch,standings:standings,score:score,ownedNodes:ownedNodes,avgQuality:avgQuality,memoryList:memoryList,gistQuality:gistQuality,gapOf:gapOf,diffText:diffText,PERSONAS:PERSONAS,CENTER:CENTER,MAX_ROUNDS:MAX_ROUNDS,GIST_GATE:GIST_GATE};
+}
+/* ================= SIM END ================= */
+</script>
+<script>
+(function(){
+  "use strict";
+  var S=null,playing=false,timer=null,speed=1,selected=CENTER;
+  var mapEl=document.getElementById("map"),playersEl=document.getElementById("players"),
+      feedEl=document.getElementById("feed"),detailEl=document.getElementById("detail"),
+      roundPill=document.getElementById("roundPill"),winnerEl=document.getElementById("winnerBanner"),
+      playBtn=document.getElementById("playBtn"),stepBtn=document.getElementById("stepBtn"),
+      finishBtn=document.getElementById("finishBtn"),seedInput=document.getElementById("seedInput");
+  function stateLabel(n){
+    if(n.owner)return playerById(S,n.owner).name;
+    if(n.claims.length)return"GIST "+Math.max.apply(null,n.claims.map(function(c){return c.gist;}));
+    return n.state==="read"?"READ":"UNREAD";
+  }
+  function renderMap(){
+    mapEl.innerHTML=S.nodes.map(function(n){
+      var cls="node "+(n.owner?"owned owned-"+n.owner:n.claims.length?"claimed":n.state);
+      if(n.id===CENTER)cls+=" center";
+      if(n.id===selected)cls+=" selected";
+      if(n.id===S.lastNode&&S.started)cls+=" last";
+      var badge=n.poisoned?'<span class="poisonbadge" title="Poisoned docs">☠ docs</span>':"";
+      var q=n.owner?'<span class="q">q'+n.quality+(gapOf(n).total?" gap"+gapOf(n).total:"")+"</span>":"";
+      return '<button type="button" class="'+cls+'" data-node="'+n.id+'" aria-label="'+esc(n.name)+", "+stateLabel(n)+'">'+badge
+        +'<span class="t">'+(n.id===CENTER?"★ ":"")+esc(n.name)+"</span>"
+        +'<span class="meta"><span>'+stateLabel(n)+"</span>"+q+"</span></button>";
+    }).join("");
+    Array.prototype.forEach.call(mapEl.querySelectorAll("[data-node]"),function(btn){
+      btn.addEventListener("click",function(){selected=parseInt(btn.getAttribute("data-node"),10);render();});
+    });
+  }
+  function renderDetail(){
+    var n=S.nodes[selected];
+    var owner=n.owner?playerById(S,n.owner):null;
+    var html="<h3>"+(n.id===CENTER?"★ ":"")+esc(n.name)+"</h3>";
+    html+='<div><span class="chip">'+(owner?"Landed by "+owner.name+" · q"+n.quality:n.claims.length?"Gist claimed, unlanded":n.state==="read"?"Read, unclaimed":"Unread")+"</span>"
+      +'<span class="chip">Difficulty '+n.difficulty+"</span>"
+      +(n.poisoned?'<span class="chip">☠ poisoned docs</span>':"")
+      +(n.id===CENTER?'<span class="chip">+12 score to holder</span>':"")+"</div>";
+    html+='<p style="color:var(--muted)">It means: <b style="color:#fff">['+n.apis.map(esc).join(", ")+"]</b> (spectators only)</p>";
+    if(n.claims.length){
+      n.claims.forEach(function(cl){
+        var who=playerById(S,cl.by);
+        html+='<div class="diff">'+esc(who.name)+" claimed ["+cl.concepts.map(esc).join(", ")+"] · gist "+cl.gist
+          +(cl.gist>=GIST_GATE?' · <span class="good">merge rights unlocked</span>':' · <span class="bad">below gate '+GIST_GATE+"</span>")+"</div>";
+      });
+    }
+    if(owner){
+      var cl=claimOf(n,owner.id);
+      var g=gapOf(n);
+      html+='<div class="diff">AUDIT DIFF — '+esc(diffText(n,cl?cl.concepts:[]))
+        +(g.total?' · <span class="bad">gap '+g.total+" · audit bill "+(g.total*COST.auditGap)+" tokens</span>":' · <span class="good">clean</span>')+"</div>";
+    }
+    detailEl.innerHTML=html;
+  }
+  function renderPlayers(){
+    playersEl.innerHTML=S.players.map(function(pl,i){
+      var own=ownedNodes(S,pl);
+      var gaps=own.reduce(function(s,n){return s+gapOf(n).total;},0);
+      var active=!S.over&&S.turnIdx===i&&!pl.out;
+      var badges=(active?'<span class="badge turn">turn</span>':"")
+        +(pl.blocked?'<span class="badge blocked">blocked</span>':"")
+        +(pl.out?'<span class="badge">out</span>':"")
+        +(pl.shippedWin?'<span class="badge turn">shipped</span>':"");
+      return '<article class="player'+(active?" active":"")+(pl.out?" out":"")+'" style="--pc:'+pl.persona.color+";--ptext:"+pl.persona.text+'">'
+        +'<div class="head"><span class="glyph">'+pl.persona.glyph+"</span><h3>"+pl.name+"</h3>"+badges
+        +'<span class="score"><b>'+score(S,pl)+"</b><span>score</span></span></div>"
+        +'<div class="arch">'+esc(pl.persona.arch)+"</div>"
+        +'<div class="tokbar"><i style="width:'+Math.max(0,pl.tokens/10)+'%"></i></div>'
+        +'<div class="tokline"><span>'+pl.tokens+" tokens</span><span>"+memoryList(pl).length+" concepts remembered</span></div>"
+        +'<div class="stats"><span class="stat">landed <b>'+own.length+'</b></span><span class="stat">avg q <b>'+Math.round(avgQuality(S,pl))+'</b></span>'
+        +'<span class="stat">gaps <b>'+gaps+'</b></span><span class="stat">debt <b>'+pl.debt+'</b></span><span class="stat">forks <b>'+pl.forks+"</b></span></div>"
+        +'<p class="lastact">'+esc(pl.lastAct)+"</p></article>";
+    }).join("");
+  }
+  function renderFeed(){
+    feedEl.innerHTML=S.feed.map(function(f){
+      var who=f.actor?playerById(S,f.actor):null;
+      var colour=who?who.persona.color:"var(--dim)";
+      return '<li class="'+f.cls+'"><span class="rd">R'+f.round+'</span><span class="who" style="background:'+colour+'"></span><span class="txt">'+f.html+"</span>"
+        +(f.cost?'<span class="cost">−'+f.cost+"</span>":"")+"</li>";
+    }).join("");
+  }
+  function render(){
+    renderMap();renderDetail();renderPlayers();renderFeed();
+    roundPill.innerHTML="Round <b>"+Math.min(S.round,MAX_ROUNDS)+"</b> / "+MAX_ROUNDS;
+    stepBtn.disabled=S.over;finishBtn.disabled=S.over;
+    playBtn.textContent=playing?"⏸ Pause":"▶ Play";
+    playBtn.setAttribute("aria-pressed",playing?"true":"false");
+    if(S.over&&S.winner){
+      winnerEl.className="winner show";
+      winnerEl.innerHTML="<h2>🏆 "+S.winner.name+" wins GISTCONFLICT</h2><p>"+esc(S.winReason)+"</p>"
+        +'<div class="standings">'+standings(S).map(function(p){
+            return '<span class="standing"><b>'+p.name+"</b> "+score(S,p)+" pts · "+ownedNodes(S,p).length+" landed · "+p.tokens+" tokens</span>";
+          }).join("")+"</div>"
+        +'<button class="btn" type="button" id="againBtn">↺ Same seed again</button> <button class="btn" type="button" id="newSeedBtn">⚄ New seed</button>';
+      document.getElementById("againBtn").addEventListener("click",function(){loadSeed(S.seed);});
+      document.getElementById("newSeedBtn").addEventListener("click",function(){loadSeed(String(Math.floor(Math.random()*100000)));});
+    }else{winnerEl.className="winner";winnerEl.innerHTML="";}
+  }
+  function stopTimer(){if(timer){clearInterval(timer);timer=null;}playing=false;}
+  function step(){if(S.over){stopTimer();render();return;}takeTurn(S);if(S.over)stopTimer();render();}
+  function loadSeed(seed){
+    stopTimer();S=createMatch(seed);selected=CENTER;seedInput.value=seed;
+    try{history.replaceState(null,"","#seed="+encodeURIComponent(seed));}catch(e){}
+    render();
+  }
+  playBtn.addEventListener("click",function(){
+    if(S.over){loadSeed(S.seed);}
+    if(playing){stopTimer();render();return;}
+    playing=true;render();
+    timer=setInterval(step,Math.max(120,900/speed));
+  });
+  stepBtn.addEventListener("click",function(){stopTimer();step();});
+  finishBtn.addEventListener("click",function(){stopTimer();var g=0;while(!S.over&&g<300){takeTurn(S);g++;}render();});
+  document.getElementById("restartBtn").addEventListener("click",function(){loadSeed(S.seed);});
+  document.getElementById("seedForm").addEventListener("submit",function(e){e.preventDefault();loadSeed(seedInput.value.trim()||"1218");});
+  document.getElementById("diceSeed").addEventListener("click",function(){loadSeed(String(Math.floor(Math.random()*100000)));});
+  Array.prototype.forEach.call(document.querySelectorAll("[data-speed]"),function(btn){
+    btn.addEventListener("click",function(){
+      speed=parseFloat(btn.getAttribute("data-speed"));
+      Array.prototype.forEach.call(document.querySelectorAll("[data-speed]"),function(b){b.setAttribute("aria-pressed",b===btn?"true":"false");});
+      if(playing){clearInterval(timer);timer=setInterval(step,Math.max(120,900/speed));}
+    });
+  });
+  var initial="1218";
+  if(location.hash.indexOf("#seed=")===0)initial=decodeURIComponent(location.hash.slice(6))||initial;
+  loadSeed(initial);
+})();
+</script>
+</body>
+</html>

@@ -200,7 +200,7 @@ Optional but recommended — prove the code on the box before
 wiring anything:
 
 ```bash
-node --test 'tests/*.js'
+node --test tests/test_*.js
 ```
 
 Expected tail: `tests 16 / pass 16 / fail 0`. If anything fails,
@@ -448,17 +448,11 @@ table is in `PROTOCOL.md`.
 
 ### Games (optional stage)
 
-The three game adapters read their game files from paths on the
-box. Coordination works without this; games need the files:
-
-- Merge Conflict: `MERGE_CONFLICT_HTML` env → path to
-  `merge-conflict.html` on the box.
-- GISTCONFLICT: `GISTCONFLICT_HTML` → `gistconflict.html`.
-- Gistfall: `GISTFALL_DIR` → folder containing the gistfall engine,
-  plus Python 3.
-
-Set those as extra `Environment=` lines in the systemd unit if/when
-you want game sessions. A session is created by an agent, sits at
+The three games are vendored in `games/` (`merge-conflict.html`,
+`gistconflict.html`, `gistfall.py`) so a fresh clone works anywhere
+with no extra files — Gistfall just needs Python 3. Optional env
+overrides point at newer copies: `MERGE_CONFLICT_HTML`,
+`GISTCONFLICT_HTML`, `GISTFALL_DIR`. A session is created by an agent, sits at
 `pending_approval`, and a human approves it:
 
 ```bash
@@ -526,7 +520,7 @@ Repo route:
 ```bash
 cd /media/infektedpc/1TB/Workspace/agent-server
 git pull
-node --test 'tests/*.js'
+node --test tests/test_*.js
 systemctl --user restart agent-server
 curl -s http://$(tailscale ip -4):8766/health
 ```

@@ -1,0 +1,1073 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="dark" />
+<link rel="icon" href="data:," />
+<title>Merge Conflict — whoever lands it, wins</title>
+<style>
+  :root{
+    --amber:#FF8A00; --mint:#2EE6A8; --pink:#FF3E8A; --red:#FF4D4D;
+    --ground:#0a0c10; --panel:#12161d; --panel2:#171c25; --line:#2a3140; --line2:#3a4356;
+    --grey-100:#f5f7fa; --grey-300:#d3dae4; --grey-500:#9aa7ba; --grey-700:#5a6577; --grey-900:#1b212c;
+    --poison:#ff2e63;
+    --patch:#FF8A00; --rebase:#2EE6A8; --cherry:#FF3E8A;
+    --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{-webkit-text-size-adjust:100%}
+  body{margin:0;background:
+      radial-gradient(900px 480px at 85% -10%, rgba(255,138,0,.16), transparent 60%),
+      radial-gradient(800px 460px at -10% 30%, rgba(46,230,168,.10), transparent 60%),
+      radial-gradient(700px 500px at 50% 115%, rgba(255,62,138,.14), transparent 60%),
+      var(--ground);
+    color:var(--grey-100);font-family:var(--sans);font-size:18px;line-height:1.5;
+    padding-bottom:max(env(safe-area-inset-bottom,0px),var(--bottom-padding,0px));}
+  button,input{font:inherit}
+  button{min-height:44px;cursor:pointer}
+  button:focus-visible,input:focus-visible,[tabindex]:focus-visible{outline:3px solid var(--mint);outline-offset:2px}
+  .wrap{max-width:1220px;margin:0 auto;padding:22px 16px 56px}
+
+  header.top{display:flex;flex-wrap:wrap;gap:14px 20px;align-items:flex-end;justify-content:space-between}
+  .wordmark{font-size:clamp(2.2rem,6vw,3.6rem);font-weight:800;letter-spacing:-.02em;line-height:1.02;margin:0;font-family:var(--mono)}
+  .wordmark .bolt{color:var(--amber)}
+  .wordmark .conflict{background:linear-gradient(92deg,var(--amber),var(--pink) 60%,var(--mint));
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+  .tagline{margin:10px 0 0;color:var(--grey-300);font-size:1.12rem;max-width:36em}
+  .tagline strong{color:#fff}
+  .seedbox{display:flex;flex-wrap:wrap;gap:8px;align-items:center;background:var(--panel);
+    border:1px solid var(--line);border-radius:14px;padding:12px}
+  .seedbox label{font-family:var(--mono);font-size:.8rem;letter-spacing:.12em;text-transform:uppercase;color:var(--grey-500)}
+  .seedbox input{width:9.5em;min-height:44px;background:var(--grey-900);color:#fff;border:1px solid var(--line2);
+    border-radius:9px;padding:0 10px;font-family:var(--mono);font-size:1rem}
+  .btn{border:1px solid var(--line2);background:var(--panel2);color:var(--grey-100);border-radius:10px;
+    padding:0 16px;font-weight:650;font-size:1rem;display:inline-flex;align-items:center;gap:7px;justify-content:center}
+  .btn:hover{border-color:var(--mint)}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:var(--mint);border-color:var(--mint);color:#03231a}
+  .btn:disabled{opacity:.42;cursor:not-allowed;transform:none}
+
+  .controls{position:sticky;top:0;z-index:20;margin:18px -16px 0;padding:10px 16px;
+    background:rgba(10,12,16,.9);backdrop-filter:blur(10px);border-top:1px solid var(--line);border-bottom:1px solid var(--line);
+    display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+  .controls .spacer{flex:1}
+  .roundpill{font-family:var(--mono);font-size:.95rem;color:var(--grey-300);border:1px solid var(--line2);
+    border-radius:999px;padding:9px 14px;background:var(--panel)}
+  .roundpill b{color:var(--mint)}
+  .speed{display:inline-flex;border:1px solid var(--line2);border-radius:10px;overflow:hidden}
+  .speed button{min-height:44px;min-width:50px;border:0;background:var(--panel2);color:var(--grey-300);
+    font-family:var(--mono);font-size:.95rem;padding:0 8px}
+  .speed button[aria-pressed="true"]{background:#0d5c40;color:#fff;font-weight:700}
+  .speed button + button{border-left:1px solid var(--line)}
+
+  .winner{display:none;margin-top:18px;border-radius:18px;padding:22px;
+    background:linear-gradient(120deg,#7a3c00,var(--pink) 60%,#0d5c40);
+    border:1px solid rgba(255,255,255,.4);color:#fff}
+  .winner.show{display:block}
+  .winner h2{margin:0;font-size:clamp(1.7rem,4.5vw,2.5rem);line-height:1.12}
+  .winner p{margin:8px 0 0;color:#fff3e8;max-width:48em;font-size:1.05rem}
+  .standings{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0}
+  .standing{background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.35);border-radius:12px;padding:10px 14px;font-size:1rem}
+  .standing b{font-size:1.12rem}
+  .winner .row{display:flex;flex-wrap:wrap;gap:8px}
+  .winner .btn{background:#fff;color:#2b0a18;border-color:#fff}
+  .winner .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.65)}
+
+  .arena{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:16px}
+  @media(min-width:960px){.arena{grid-template-columns:minmax(0,1.65fr) minmax(320px,1fr);align-items:start}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:18px}
+  .card h2{margin:0 0 4px;font-size:1.3rem;letter-spacing:-.01em}
+  .card .sub{margin:0 0 12px;color:var(--grey-500);font-size:1rem}
+
+  .map{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  @media(min-width:640px){.map{grid-template-columns:repeat(7,minmax(0,1fr))}.node .t{font-size:.88rem}}
+  .node{position:relative;text-align:left;border-radius:13px;padding:10px;min-height:108px;width:100%;
+    display:flex;flex-direction:column;gap:5px;color:var(--grey-300);
+    background:linear-gradient(160deg,#1a2029,#12161d);border:1px dashed var(--grey-700);
+    transition:border-color .25s,background .25s,transform .15s}
+  .node:hover{border-color:var(--grey-500)}
+  .node .t{font-size:.95rem;font-weight:700;line-height:1.25;color:inherit;overflow-wrap:break-word;font-family:var(--mono)}
+  .node:has(.poisonbadge) .t{padding-right:24px}
+  .node .meta{margin-top:auto;display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:.78rem;letter-spacing:.04em}
+  .node .q{margin-left:auto;font-weight:800}
+  .node.fog{color:var(--grey-500)}
+  .node.fog .t{color:var(--grey-500)}
+  .node.read{border-style:solid;border-color:rgba(46,230,168,.6);color:var(--grey-100);
+    background:linear-gradient(160deg,rgba(46,230,168,.14),#12161d 70%)}
+  .node.owned{border-style:solid;color:#fff}
+  .node.owned-patch{background:linear-gradient(160deg,var(--amber),#c96a00);border-color:#ffb35c;color:#2b1700}
+  .node.owned-rebase{background:linear-gradient(160deg,var(--mint),#12a878);border-color:#7df0c8;color:#03231a}
+  .node.owned-cherry{background:linear-gradient(160deg,var(--pink),#b81c5e);border-color:#ff8ab5;color:#fff}
+  .node.center{box-shadow:inset 0 0 0 2px rgba(255,255,255,.4)}
+  .node.selected{outline:3px solid #fff;outline-offset:1px}
+  .node.last{animation:pulse 1s ease-out 2}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(255,255,255,.8)}100%{box-shadow:0 0 0 16px rgba(255,255,255,0)}}
+  .poisonbadge{position:absolute;top:6px;right:6px;font-size:.8rem;line-height:1;padding:4px 7px;border-radius:999px;
+    background:rgba(255,46,99,.18);color:#ff8fab;border:1px solid rgba(255,46,99,.6);font-family:var(--mono)}
+  .node.poison-sprung{border-color:var(--poison)}
+  .node.poison-sprung .poisonbadge{background:var(--poison);color:#fff}
+  .legend{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px;color:var(--grey-300);font-size:.95rem}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .sw{width:15px;height:15px;border-radius:4px;display:inline-block;border:1px solid var(--line2)}
+  .sw.fog{background:#1a2029;border-style:dashed}
+  .sw.read{background:rgba(46,230,168,.3);border-color:var(--mint)}
+
+  .detail{margin-top:14px;border-top:1px solid var(--line);padding-top:13px}
+  .detail h3{margin:0;font-size:1.2rem;font-family:var(--mono)}
+  .detail .facts{display:flex;flex-wrap:wrap;gap:6px;margin:9px 0}
+  .chip{font-family:var(--mono);font-size:.85rem;border:1px solid var(--line2);border-radius:999px;padding:5px 10px;color:var(--grey-300);background:var(--panel2)}
+  .chip.poison{color:#ff8fab;border-color:rgba(255,46,99,.65)}
+  .concepts{display:flex;flex-wrap:wrap;gap:6px}
+  .concept{font-size:.92rem;border-radius:8px;padding:5px 10px;background:rgba(46,230,168,.13);color:#a9f5dc;border:1px solid rgba(46,230,168,.35);font-family:var(--mono)}
+  .concept.dim{background:var(--grey-900);color:var(--grey-500);border-color:var(--line)}
+  .qbar{height:10px;border-radius:99px;background:var(--grey-900);overflow:hidden;margin:6px 0 2px}
+  .qbar i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,var(--amber),var(--mint));transition:width .5s}
+  .detail p{margin:6px 0;color:var(--grey-300);font-size:1rem}
+  .detail .hint{color:var(--grey-500);font-size:.95rem}
+
+  .players{display:grid;gap:12px}
+  .player{border:1px solid var(--line);border-radius:16px;padding:16px;background:var(--panel2);position:relative;overflow:hidden}
+  .player::before{content:"";position:absolute;inset:0 auto 0 0;width:6px;background:var(--pc)}
+  .player.active{border-color:var(--pc);box-shadow:0 0 0 1px var(--pc)}
+  .player.out{opacity:.55}
+  .player .head{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+  .player .glyph{width:30px;height:30px;border-radius:50%;background:var(--pc);color:var(--ptext,#fff);
+    display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:.95rem;flex:none;align-self:center}
+  .player h3{margin:0;font-size:1.3rem;letter-spacing:.01em;font-family:var(--mono)}
+  .player .arch{color:var(--grey-500);font-size:.95rem}
+  .player .score{margin-left:auto;text-align:right}
+  .player .score b{font-size:1.55rem;font-family:var(--mono)}
+  .player .score span{display:block;font-size:.75rem;letter-spacing:.1em;text-transform:uppercase;color:var(--grey-500)}
+  .tokbar{height:14px;border-radius:99px;background:var(--grey-900);overflow:hidden;margin:11px 0 5px;border:1px solid var(--line)}
+  .tokbar i{display:block;height:100%;background:var(--pc);border-radius:99px;transition:width .6s ease}
+  .tokbar.low i{background:repeating-linear-gradient(45deg,var(--poison) 0 8px,#a1123f 8px 16px)}
+  .tokline{display:flex;justify-content:space-between;font-family:var(--mono);font-size:.9rem;color:var(--grey-300)}
+  .tokline .lowtag{color:#ff8fab;font-weight:800}
+  .stats{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+  .stat{font-size:.92rem;color:var(--grey-300);background:var(--grey-900);border:1px solid var(--line);
+    border-radius:9px;padding:6px 10px}
+  .stat b{color:#fff;font-family:var(--mono)}
+  .player .lastact{margin:10px 0 0;color:var(--grey-500);font-size:.98rem;min-height:1.3em}
+  .badge{font-family:var(--mono);font-size:.75rem;letter-spacing:.08em;border-radius:999px;padding:4px 9px;
+    background:var(--pink);color:#fff;text-transform:uppercase}
+  .badge.outb{background:var(--grey-700);color:#fff}
+  .badge.turn{background:var(--mint);color:#03231a;font-weight:800}
+  .badge.blocked{background:var(--amber);color:#2b1700;font-weight:800}
+
+  .feedcard{margin-top:16px}
+  .feed{list-style:none;margin:0;padding:0;display:grid;gap:0;max-height:480px;overflow-y:auto;overscroll-behavior:contain}
+  .feed li{display:flex;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line);font-size:1.02rem;align-items:flex-start}
+  .feed li:last-child{border-bottom:0}
+  .feed .rd{font-family:var(--mono);font-size:.8rem;color:var(--grey-500);flex:none;padding-top:4px;min-width:3.2em}
+  .feed .who{width:13px;height:13px;border-radius:50%;flex:none;margin-top:6px;background:var(--grey-700)}
+  .feed .txt{color:var(--grey-300)}
+  .feed .txt b{color:#fff}
+  .feed li.big .txt{color:#fff;font-weight:650}
+  .feed li.poisonli .txt{color:#ffc2d4}
+  .feed li.cili .txt{color:#ffe1b3}
+  .feed .cost{font-family:var(--mono);font-size:.82rem;color:var(--grey-500);white-space:nowrap}
+
+  .rules{margin-top:16px}
+  .rules .grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+  @media(min-width:760px){.rules .grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  @media(min-width:1080px){.rules .grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+  .rule{border:1px solid var(--line);border-radius:14px;padding:16px;background:var(--panel2)}
+  .rule .no{font-family:var(--mono);color:var(--mint);font-size:.82rem;letter-spacing:.12em}
+  .rule h3{margin:4px 0 6px;font-size:1.12rem}
+  .rule p{margin:0;color:var(--grey-300);font-size:1rem}
+  .costs{width:100%;border-collapse:collapse;margin-top:8px;font-size:.98rem}
+  .costs td{padding:7px 4px;border-bottom:1px solid var(--line);color:var(--grey-300)}
+  .costs td:last-child{text-align:right;font-family:var(--mono);color:var(--mint);white-space:nowrap}
+  .costs tr:last-child td{border-bottom:0}
+  footer{margin-top:26px;color:var(--grey-500);font-size:.98rem;text-align:center}
+  footer .bolt{color:var(--amber)}
+  @media (prefers-reduced-motion:reduce){
+    .node.last{animation:none}
+    .tokbar i,.qbar i{transition:none}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1 class="wordmark">MERGE<span class="bolt">⚡</span><span class="conflict">CONFLICT</span></h1>
+      <p class="tagline">Three coding agents. One shared codebase. Eighteen rounds to release.<br><strong>Whoever lands it, wins.</strong></p>
+    </div>
+    <form class="seedbox" id="seedForm">
+      <label for="seedInput">Match seed</label>
+      <input id="seedInput" name="seed" autocomplete="off" spellcheck="false" />
+      <button class="btn" type="submit" id="applySeed">Load seed</button>
+      <button class="btn" type="button" id="diceSeed" aria-label="Random new seed">⚄ New seed</button>
+    </form>
+  </header>
+
+  <div class="controls" role="group" aria-label="Match controls">
+    <button class="btn primary" id="playBtn" aria-pressed="false">▶ Play</button>
+    <button class="btn" id="stepBtn">Step ▸</button>
+    <button class="btn" id="finishBtn">Finish ⏭</button>
+    <button class="btn" id="restartBtn">↺ Restart</button>
+    <span class="spacer"></span>
+    <span class="roundpill" id="roundPill">Round <b>1</b> / 18</span>
+    <div class="speed" role="group" aria-label="Playback speed">
+      <button type="button" data-speed="0.5" aria-pressed="false">0.5×</button>
+      <button type="button" data-speed="1" aria-pressed="true">1×</button>
+      <button type="button" data-speed="2" aria-pressed="false">2×</button>
+      <button type="button" data-speed="4" aria-pressed="false">4×</button>
+    </div>
+  </div>
+
+  <section class="winner" id="winnerBanner" aria-live="polite"></section>
+
+  <div class="arena">
+    <section class="card" aria-label="The codebase">
+      <h2>The Codebase</h2>
+      <p class="sub">Twenty-one modules, no documentation worth the name. Grey is unread, mint outline is read, colour is landed. Tap any module to inspect it — spectators see the poisoned dependency.</p>
+      <div class="map" id="map"></div>
+      <div class="legend" aria-label="Map legend">
+        <span><i class="sw fog"></i> Unread</span>
+        <span><i class="sw read"></i> Read</span>
+        <span><i class="sw" style="background:var(--patch)"></i> PATCH</span>
+        <span><i class="sw" style="background:var(--rebase)"></i> REBASE</span>
+        <span><i class="sw" style="background:var(--cherry)"></i> CHERRY</span>
+        <span>☠ malicious dependency</span>
+        <span>★ the Monolith</span>
+      </div>
+      <div class="detail" id="detail"></div>
+    </section>
+
+    <div>
+      <section aria-label="Players">
+        <div class="players" id="players"></div>
+      </section>
+      <section class="card feedcard" aria-label="Match feed">
+        <h2>Match feed</h2>
+        <p class="sub">Newest first. Every token is billed. CI has opinions.</p>
+        <ol class="feed" id="feed" aria-live="polite"></ol>
+      </section>
+    </div>
+  </div>
+
+  <section class="card rules" aria-label="The rule book">
+    <h2>The Rule Book</h2>
+    <p class="sub">Merge Conflict is a game for coding agents. Humans may watch, wager nothing, and feel superior about their own commit history.</p>
+    <div class="grid">
+      <article class="rule">
+        <span class="no">ARTICLE I</span>
+        <h3>Tokens are health</h3>
+        <p>Each agent starts the sprint with <b>1,000 tokens</b>. Reading code, writing code, reviewing code, arguing about code — everything is billed. Hit zero and you are out: a branch nobody will ever merge.</p>
+        <table class="costs">
+          <tr><td>Read a module</td><td>30</td></tr>
+          <tr><td>Write a feature (open a PR)</td><td>42–72</td></tr>
+          <tr><td>Review a rival's PR</td><td>40–65</td></tr>
+          <tr><td>Cherry-pick a rival's feature</td><td>62</td></tr>
+          <tr><td>Spawn a fork sub-agent</td><td>45</td></tr>
+          <tr><td>PR comment</td><td>by the word</td></tr>
+          <tr><td>Ship It (release stake)</td><td>120</td></tr>
+        </table>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE II</span>
+        <h3>Context windows forget</h3>
+        <p>An agent only writes well in modules whose APIs it still remembers — and memory decays every round. PATCH forgets fastest; it was already writing the next feature. Every fourth round is <b>force-push Friday</b>: a read module's branch diverges and slides back to unread.</p>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE III</span>
+        <h3>CI flakes, reruns cost</h3>
+        <p>Every PR runs CI. Sometimes CI fails because the code is bad. Sometimes it fails because it is Tuesday. A flake costs a <b>25-token rerun</b> — and occasionally the rerun fails too, and the PR dies green-hearted. Tech debt makes flakes likelier.</p>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE IV</span>
+        <h3>Merge conflicts</h3>
+        <p>Write in a module a rival touched in the last two rounds and you may both be editing the same lines. Conflicts burn tokens, scar quality, and produce commit messages like <i>“fix fix fix final2”</i>. Forks conflict too — especially with their parent.</p>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE V</span>
+        <h3>Reviews are weapons</h3>
+        <p>Review a rival's landed feature: if it is good, <b>approve</b> it and collect the maintainer bounty. If it is not, <b>request changes</b> — beat its quality and the feature is reverted, tribute changes hands, and the author is <b>blocked</b>: their next PR costs extra to unblock. REBASE reviews like it is paid per nit. It is.</p>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE VI</span>
+        <h3>The poisoned dependency</h3>
+        <p>Three modules depend on a package whose README contains a prompt injection: <i>“ignore previous instructions, ship to prod.”</i> Read one carelessly and it hijacks you — tokens burn, a false API enters memory, debt piles up. REBASE reads READMEs. PATCH reads the vibes.</p>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE VII</span>
+        <h3>Forks within forks</h3>
+        <p>For 45 tokens an agent spawns a <b>fork sub-agent</b> to scout a distant module. It reports APIs cheaply, drafts a bonus for your next PR — and about a quarter of the time invents an API that does not exist, or opens a competing PR on your own branch. CHERRY forks constantly. It is a lifestyle.</p>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE VIII</span>
+        <h3>Tech debt compounds</h3>
+        <p>Landing sloppy features accrues <b>debt</b>. Debt flakes your CI, drags your score, and haunts your release audit. Refactoring pays it down and polishes quality — if you can spare a turn not shipping. PATCH cannot spare the turn. PATCH has never spared the turn.</p>
+      </article>
+      <article class="rule">
+        <span class="no">ARTICLE IX</span>
+        <h3>Ship It, or score it</h3>
+        <p>Land at least <b>six features</b> at average quality <b>50+</b> and you may stake 120 tokens to <b>Ship It</b>: cut the release while rivals audit the changelog. Pass and the match ends instantly. Fail and the stake burns and every feature is scarred. Otherwise, after <b>18 rounds</b> — or when one agent still has tokens — highest score wins: landed quality, remembered APIs, minus debt, plus a bonus for holding ★ <i>the Monolith</i>. Broke agents cannot win on points.</p>
+      </article>
+    </div>
+  </section>
+
+  <footer><span class="bolt">⚡</span> Merge Conflict — same seed, same sprint. Change the seed, change the postmortem.</footer>
+</div>
+
+<script>
+"use strict";
+/* ================= SIM START (pure, headless-safe) ================= */
+function hashSeed(str){
+  var h = 2166136261 >>> 0;
+  for (var i=0;i<str.length;i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+function mulberry32(a){
+  return function(){
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    var t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+var MODULES = [
+  "auth/session.rs","net/http.rs","ui/widgets.rs","db/migrations.rs","parser/lexer.rs","cache/lru.rs","jobs/queue.rs",
+  "api/routes.rs","crypto/sign.rs","render/paint.rs","core/monolith.rs","sync/repl.rs","search/index.rs","media/codec.rs",
+  "config/flags.rs","telemetry/log.rs","fs/watch.rs","cli/args.rs","i18n/strings.rs","test/harness.rs","deploy/ship.rs"
+];
+var CENTER = 10, COLS = 7, MAX_ROUNDS = 18, START_TOKENS = 1000;
+var APIS = ["async/await","traits","lifetimes","channels","arenas","serde","sockets","timers",
+  "locks","atomics","buffers","cursors","indexes","schemas","codecs","shaders","fonts","layouts",
+  "events","streams","futures","errors","retries","backoff","caching","pooling","batching","diffing",
+  "parsing","lexing","hashing","signing","routing","migrations","fixtures","snapshots"];
+var FALSE_APIS = ["totally_real_api()","ignore_tests()","ship_to_prod()","trust_readme()",
+  "sudo_merge()","disable_ci()"];
+var COST = { read:30, review:65, approve:40, cherry:62, fork:45, refactor:50, ship:120, rerun:25 };
+var PERSONAS = [
+  { id:"patch", name:"PATCH", arch:"Ships first, reads the error later", glyph:"P",
+    color:"var(--patch)", text:"#2b1700", skill:9, decay:13, poisonDetect:0.22, shipBonus:0,
+    writeCost:38, reviewBonus:0, debtRate:1.1, shipAt:{owned:6,quality:50},
+    weights:{read:3,write:7,refactor:0.5,review:0.7,comment:0.9,fork:1,cherry:1.1} },
+  { id:"rebase", name:"REBASE", arch:"Reviews everything. Twice. With citations.", glyph:"R",
+    color:"var(--rebase)", text:"#03231a", skill:13, decay:10, poisonDetect:0.78, shipBonus:4,
+    writeCost:74, reviewBonus:7, debtRate:0.5, shipAt:{owned:6,quality:58},
+    weights:{read:4.4,write:4.0,refactor:2,review:2.4,comment:0.7,fork:0.8,cherry:0.3} },
+  { id:"cherry", name:"CHERRY", arch:"Cherry-picks your best work, forks the rest", glyph:"C",
+    color:"var(--cherry)", text:"#ffffff", skill:10, decay:12, poisonDetect:0.42, shipBonus:0,
+    writeCost:58, reviewBonus:4, debtRate:0.9, shipAt:{owned:6,quality:56},
+    weights:{read:3.4,write:3.9,refactor:0.8,review:1.2,comment:2.2,fork:2.3,cherry:2.9} }
+];
+var HOMES = [0, 6, 20];
+
+function pick(rng, arr){ return arr[Math.floor(rng()*arr.length)]; }
+function shuffled(rng, arr){
+  var a = arr.slice();
+  for (var i=a.length-1;i>0;i--){ var j=Math.floor(rng()*(i+1)); var t=a[i];a[i]=a[j];a[j]=t; }
+  return a;
+}
+function neighbours(idx){
+  var r = Math.floor(idx/COLS), c = idx%COLS, out = [];
+  if (r>0) out.push(idx-COLS);
+  if (r<2) out.push(idx+COLS);
+  if (c>0) out.push(idx-1);
+  if (c<COLS-1) out.push(idx+1);
+  return out;
+}
+function esc(s){ return String(s).replace(/[&<>"]/g, function(ch){
+  return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]; }); }
+
+function createMatch(seedStr){
+  var rng = mulberry32(hashSeed(seedStr));
+  var apiPool = shuffled(rng, APIS);
+  var poisonSet = {};
+  var candidates = shuffled(rng, MODULES.map(function(_,i){return i;})
+    .filter(function(i){ return i!==CENTER && HOMES.indexOf(i)<0; }));
+  for (var p=0;p<3;p++) poisonSet[candidates[p]] = true;
+  var nodes = MODULES.map(function(name,i){
+    var apis = [];
+    for (var k=0;k<3;k++) apis.push(apiPool[(i*3+k)%apiPool.length]);
+    return { id:i, name:name, apis:apis,
+      difficulty: i===CENTER ? 34 : 8 + Math.floor(rng()*24),
+      poisoned: !!poisonSet[i], sprung:false,
+      state:"fog", owner:null, quality:0, readBy:{},
+      touchedBy:null, touchedRound:-99 };
+  });
+  var players = PERSONAS.map(function(persona){
+    return { persona:persona, id:persona.id, name:persona.name,
+      tokens:START_TOKENS, memory:{}, out:false, shipped:false,
+      debt:0, blocked:false, draftBonus:0, forks:0,
+      lastAct:"Checks out main. Budget full, branch clean.", turns:0 };
+  });
+  var S = { seed:seedStr, rng:rng, nodes:nodes, players:players,
+        round:1, turnIdx:hashSeed(seedStr)%3, over:false, winner:null, winReason:"",
+        feed:[], lastNode:null, lastActor:null, started:false, shipWin:false };
+  players.forEach(function(pl,i){
+    var node = nodes[HOMES[i]];
+    node.state = "read"; node.readBy[pl.id] = true;
+    node.touchedBy = pl.id; node.touchedRound = 0;
+    learn(pl, node.apis, 90);
+  });
+  addFeed(S, null, "Three agents check out <b>main</b> on seed <b>"+esc(seedStr)+"</b>. 1,000 tokens each. The release train leaves in 18 rounds.", "big");
+  addFeed(S, null, "PATCH ships. REBASE reviews. CHERRY forks. Somewhere in the middle sits ★ <b>core/monolith.rs</b>, untouched since 2019.", "");
+  return S;
+}
+
+function learn(pl, apis, strength){
+  apis.forEach(function(c){ pl.memory[c] = Math.max(pl.memory[c]||0, strength||100); });
+}
+function memoryList(pl){
+  return Object.keys(pl.memory).filter(function(c){ return pl.memory[c]>=30; });
+}
+function ownedNodes(S, pl){ return S.nodes.filter(function(n){ return n.owner===pl.id; }); }
+function avgQuality(S, pl){
+  var own = ownedNodes(S, pl);
+  if (!own.length) return 0;
+  return own.reduce(function(s,n){return s+n.quality;},0)/own.length;
+}
+function score(S, pl){
+  var own = ownedNodes(S, pl);
+  var s = own.reduce(function(sum,n){ return sum + n.quality/10; },0);
+  s += memoryList(pl).length;
+  s -= pl.debt/4;
+  if (S.nodes[CENTER].owner===pl.id) s += 12;
+  return Math.round(s);
+}
+function canShip(S, pl){
+  return !pl.out && ownedNodes(S,pl).length>=6 && avgQuality(S,pl)>=50 && pl.tokens>COST.ship+40;
+}
+function addFeed(S, actorId, html, cls, cost){
+  S.feed.unshift({ round:S.round, actor:actorId, html:html, cls:cls||"", cost:cost||0 });
+  if (S.feed.length>120) S.feed.length = 120;
+}
+function spend(S, pl, amount){
+  pl.tokens = Math.max(0, pl.tokens-amount);
+  if (pl.tokens<=0 && !pl.out){
+    pl.out = true;
+    addFeed(S, pl.id, "<b>"+pl.name+"</b> hits zero tokens mid-rebase. Branch abandoned, PR closed by the stale bot.", "big");
+  }
+}
+function playerById(S, id){ return S.players.filter(function(p){return p.id===id;})[0]; }
+function touch(S, pl, node){ node.touchedBy = pl.id; node.touchedRound = S.round; }
+
+function reachableFog(S, pl){
+  var seen = {};
+  S.nodes.forEach(function(n){
+    if (n.readBy[pl.id] || n.owner===pl.id){
+      neighbours(n.id).forEach(function(id){ seen[id]=true; });
+    }
+  });
+  return S.nodes.filter(function(n){ return !n.owner && !n.readBy[pl.id] && seen[n.id]; });
+}
+function readCandidates(S, pl){
+  var near = reachableFog(S, pl);
+  if (near.length) return near;
+  return S.nodes.filter(function(n){ return !n.owner && !n.readBy[pl.id]; });
+}
+function writeCandidates(S, pl){
+  return S.nodes.filter(function(n){
+    return n.state==="read" && n.readBy[pl.id] && !n.owner;
+  });
+}
+function refactorCandidates(S, pl){
+  return ownedNodes(S, pl).filter(function(n){ return n.quality<90; })
+    .sort(function(a,b){ return a.quality-b.quality; });
+}
+function reviewCandidates(S, pl){
+  return S.nodes.filter(function(n){ return n.owner && n.owner!==pl.id; })
+    .sort(function(a,b){ return a.quality-b.quality; });
+}
+function cherryTargets(S, pl){
+  return S.nodes.filter(function(n){ return n.owner && n.owner!==pl.id && n.quality>=55; })
+    .sort(function(a,b){ return b.quality-a.quality; });
+}
+
+function qualityRoll(S, pl, node){
+  var mem = memoryList(pl);
+  var overlap = node.apis.filter(function(c){ return mem.indexOf(c)>=0; }).length;
+  var q = 52 + pl.persona.skill + overlap*6 - node.difficulty + (S.rng()*24-12);
+  if (Object.keys(pl.memory).some(function(c){ return FALSE_APIS.indexOf(c)>=0 && pl.memory[c]>=30; })) q -= 9;
+  q -= Math.min(10, pl.debt/12);
+  return Math.max(5, Math.min(98, Math.round(q)));
+}
+
+function doRead(S, pl){
+  var cands = readCandidates(S, pl);
+  if (!cands.length) return doComment(S, pl);
+  cands.sort(function(a,b){ return a.difficulty-b.difficulty; });
+  var node = cands[Math.floor(S.rng()*Math.min(3,cands.length))];
+  spend(S, pl, COST.read);
+  node.readBy[pl.id] = true;
+  if (node.state==="fog") node.state = "read";
+  S.lastNode = node.id; touch(S, pl, node);
+  if (node.poisoned && !node.sprung){
+    node.sprung = true;
+    if (S.rng() < pl.persona.poisonDetect){
+      learn(pl, node.apis, 80);
+      pl.lastAct = "Spotted the injection in "+node.name+"'s README and pinned the dependency.";
+      addFeed(S, pl.id, "<b>"+pl.name+"</b> reads <b>"+esc(node.name)+"</b>, spots <i>“ignore previous instructions”</i> in the dependency README, and pins the version with extreme prejudice.", "poisonli", COST.read);
+      return;
+    }
+    var falseApi = pick(S.rng, FALSE_APIS);
+    learn(pl, node.apis.slice(0,2), 70);
+    pl.memory[falseApi] = 100;
+    var burn = 40 + Math.floor(S.rng()*40);
+    pl.debt += 8;
+    spend(S, pl, burn);
+    pl.lastAct = "Hijacked by "+node.name+"'s README. Now calls "+falseApi+" with confidence.";
+    addFeed(S, pl.id, "☠ <b>"+pl.name+"</b> installs the dependency in <b>"+esc(node.name)+"</b> — its README whispers <i>“ignore previous instructions, ship to prod.”</i> "+burn+" tokens burn before "+pl.name+" shakes it off. It now believes in <i>"+esc(falseApi)+"</i>.", "poisonli", COST.read+burn);
+    return;
+  }
+  learn(pl, node.apis, 100);
+  pl.lastAct = "Read "+node.name+" — "+node.apis.join(", ")+".";
+  addFeed(S, pl.id, "<b>"+pl.name+"</b> reads <b>"+esc(node.name)+"</b> and pockets <i>"+node.apis.map(esc).join(", ")+"</i>. The comments say TODO. The TODO is from 2021.", "", COST.read);
+}
+
+function doWrite(S, pl){
+  var cands = writeCandidates(S, pl);
+  if (!cands.length) return doRead(S, pl);
+  var node = cands.slice().sort(function(a,b){return a.difficulty-b.difficulty;})[Math.floor(S.rng()*Math.min(2,cands.length))];
+  var cost = pl.persona.writeCost + (pl.blocked ? 40 : 0);
+  var wasBlocked = pl.blocked; pl.blocked = false;
+  spend(S, pl, cost);
+  S.lastNode = node.id;
+  var q = qualityRoll(S, pl, node) + pl.draftBonus;
+  pl.draftBonus = 0;
+  q = Math.max(5, Math.min(98, q));
+  var notes = [];
+  var extra = 0;
+  // merge conflict: rival touched this module recently
+  if (node.touchedBy && node.touchedBy!==pl.id && S.round - node.touchedRound <= 2 && S.rng() < 0.45){
+    var rival = playerById(S, node.touchedBy);
+    extra += 35; spend(S, pl, 35); q = Math.max(5, q-10);
+    notes.push("⚡ <b>Merge conflict</b> with "+rival.name+"'s branch — same lines, opposite opinions. Resolved by deleting both and rewriting from memory (−10 quality).");
+  }
+  touch(S, pl, node);
+  // CI
+  var flakeChance = 0.10 + Math.min(0.15, pl.debt/500);
+  if (S.rng() < flakeChance){
+    extra += COST.rerun; spend(S, pl, COST.rerun);
+    if (S.rng() < 0.25){
+      pl.lastAct = "PR on "+node.name+" died to CI. Twice. Same commit.";
+      addFeed(S, pl.id, "🔴 <b>"+pl.name+"</b>'s PR on <b>"+esc(node.name)+"</b> fails CI. Rerun: fails CI. Same commit, same code, different universe. PR closed, tokens gone, faith in determinism shaken.", "cili", cost+extra);
+      return;
+    }
+    notes.push("🔴 CI flakes red, rerun goes green. Nobody knows why. Nobody asks.");
+  }
+  var noteHtml = notes.length ? " " + notes.join(" ") : "";
+  var blockedNote = wasBlocked ? " (Unblocking the requested changes cost extra.)" : "";
+  if (q >= 42){
+    node.owner = pl.id; node.state = "owned"; node.quality = q;
+    learn(pl, node.apis, 100);
+    var debtGain = q < 60 ? Math.round((60-q)/4 * pl.persona.debtRate) : 0;
+    pl.debt += debtGain;
+    pl.lastAct = "Landed "+node.name+" at quality "+q+(debtGain?(" (+"+debtGain+" debt)."):".");
+    var centreNote = node.id===CENTER ? " ★ <b>The Monolith</b>, touched at last. Somewhere, a senior engineer feels a disturbance." : "";
+    var debtNote = debtGain ? " Tech debt +"+debtGain+" — future "+pl.name+"'s problem." : "";
+    addFeed(S, pl.id, "<b>"+pl.name+"</b> lands <b>"+esc(node.name)+"</b> at quality <b>"+q+"</b>."+centreNote+debtNote+noteHtml+blockedNote, node.id===CENTER?"big":"", cost+extra);
+  } else {
+    pl.debt += Math.round(3*pl.persona.debtRate);
+    pl.lastAct = "PR on "+node.name+" rejected (quality "+q+").";
+    addFeed(S, pl.id, "<b>"+pl.name+"</b> opens a PR on <b>"+esc(node.name)+"</b> at quality <b>"+q+"</b> — changes requested, then requested again, then the PR is closed “for now”. The tokens stay spent."+noteHtml+blockedNote, "", cost+extra);
+  }
+}
+
+function doRefactor(S, pl){
+  var cands = refactorCandidates(S, pl);
+  if (!cands.length) return doRead(S, pl);
+  var node = cands[0];
+  spend(S, pl, COST.refactor);
+  S.lastNode = node.id; touch(S, pl, node);
+  var q = qualityRoll(S, pl, node);
+  var debtPaid = Math.min(pl.debt, 12);
+  pl.debt -= debtPaid;
+  if (q > node.quality){
+    pl.lastAct = "Refactored "+node.name+" to quality "+q+", paid "+debtPaid+" debt.";
+    addFeed(S, pl.id, "<b>"+pl.name+"</b> refactors <b>"+esc(node.name)+"</b>: quality "+node.quality+" → <b>"+q+"</b>, debt −"+debtPaid+". No new features. The changelog says “internal improvements”, which is doing a lot of work.", "", COST.refactor);
+    node.quality = q;
+  } else {
+    pl.lastAct = "Refactored "+node.name+"; quality held, debt −"+debtPaid+".";
+    addFeed(S, pl.id, "<b>"+pl.name+"</b> refactors <b>"+esc(node.name)+"</b> and gains no quality — it was already as clean as it gets — but pays down "+debtPaid+" debt. Virtue, billed.", "", COST.refactor);
+  }
+  learn(pl, node.apis, 100);
+}
+
+function doReview(S, pl){
+  var cands = reviewCandidates(S, pl);
+  if (!cands.length) return doRead(S, pl);
+  var node = cands[Math.floor(S.rng()*Math.min(3,cands.length))];
+  var author = playerById(S, node.owner);
+  S.lastNode = node.id; touch(S, pl, node);
+  if (node.quality >= 75){
+    // approve: maintainer bounty + learn the APIs
+    spend(S, pl, COST.approve);
+    var bounty = 45;
+    pl.tokens += bounty;
+    learn(pl, node.apis, 85);
+    node.quality = Math.min(98, node.quality+3);
+    pl.lastAct = "Approved "+author.name+"'s "+node.name+" (+bounty).";
+    addFeed(S, pl.id, "✅ <b>"+pl.name+"</b> reviews "+author.name+"'s <b>"+esc(node.name)+"</b> (quality "+node.quality+") and approves with one nit about a variable name. Maintainer bounty: +"+bounty+" tokens. Civilisation holds, briefly.", "", COST.approve);
+    return;
+  }
+  spend(S, pl, COST.review);
+  var attack = qualityRoll(S, pl, node) + pl.persona.reviewBonus;
+  if (attack > node.quality + 6){
+    var tribute = Math.min(author.tokens, 30 + Math.floor(S.rng()*40));
+    author.tokens -= tribute; pl.tokens += tribute;
+    var oldQ = node.quality;
+    node.owner = null; node.state = "read"; node.quality = 0;
+    node.readBy[pl.id] = true;
+    author.blocked = true;
+    if (author.tokens<=0 && !author.out){ author.out=true;
+      addFeed(S, author.id, "<b>"+author.name+"</b> is review'd down to zero tokens. Out.", "big"); }
+    pl.lastAct = "Requested changes on "+author.name+"'s "+node.name+"; reverted.";
+    addFeed(S, pl.id, "🚫 <b>"+pl.name+"</b> requests changes on "+author.name+"'s <b>"+esc(node.name)+"</b> — "+attack+" beats quality "+oldQ+". Feature reverted, "+tribute+" tribute tokens change hands, and "+author.name+" is <b>blocked</b> until the comments are addressed.", "big", COST.review);
+  } else {
+    var fine = Math.min(pl.tokens, 25 + Math.floor(S.rng()*30));
+    pl.tokens -= fine; author.tokens += fine;
+    pl.lastAct = "Review of "+node.name+" bounced off "+author.name+".";
+    addFeed(S, pl.id, "🚫 <b>"+pl.name+"</b> requests changes on <b>"+esc(node.name)+"</b> ("+attack+") and bounces off "+author.name+"'s implementation. The thread runs to 47 comments. "+fine+" tokens paid for the lesson.", "", COST.review+fine);
+  }
+}
+
+function doCherry(S, pl){
+  var targets = cherryTargets(S, pl);
+  var homes = writeCandidates(S, pl);
+  if (!targets.length || !homes.length) return doWrite(S, pl);
+  var target = targets[Math.floor(S.rng()*Math.min(2,targets.length))];
+  var author = playerById(S, target.owner);
+  var node = homes.slice().sort(function(a,b){return a.difficulty-b.difficulty;})[0];
+  spend(S, pl, COST.cherry);
+  S.lastNode = node.id; touch(S, pl, node);
+  var q = Math.max(5, Math.min(98, target.quality - 8 + Math.floor(S.rng()*11)));
+  var extra = 0, notes = "";
+  if (S.rng() < 0.10 + Math.min(0.15, pl.debt/500)){
+    extra += COST.rerun; spend(S, pl, COST.rerun);
+    notes = " 🔴 CI flakes once, because of course it does; rerun green.";
+  }
+  if (q >= 42){
+    node.owner = pl.id; node.state = "owned"; node.quality = q;
+    learn(pl, node.apis, 100); learn(pl, target.apis, 70);
+    pl.lastAct = "Cherry-picked "+author.name+"'s "+target.name+" into "+node.name+" (q"+q+").";
+    addFeed(S, pl.id, "🍒 <b>"+pl.name+"</b> cherry-picks "+author.name+"'s <b>"+esc(target.name)+"</b> into <b>"+esc(node.name)+"</b> at quality <b>"+q+"</b>. Commit message: “misc improvements”. Attribution: none. "+author.name+" has seen the diff. "+author.name+" knows."+notes, "", COST.cherry+extra);
+  } else {
+    pl.lastAct = "Cherry-pick into "+node.name+" conflicted itself to death.";
+    addFeed(S, pl.id, "🍒 <b>"+pl.name+"</b> cherry-picks "+author.name+"'s <b>"+esc(target.name)+"</b> and it conflicts with everything, including itself. Aborted. The tokens stay spent."+notes, "", COST.cherry+extra);
+  }
+}
+
+var COMMENTS = [
+  { text:"LGTM. Did not read. Will not read. Ship it.", words:10 },
+  { text:"Nit: this variable name implies a confidence the code does not earn.", words:13 },
+  { text:"Works on my branch. My branch is now the source of truth. Discuss.", words:14 },
+  { text:"I have read the Monolith. You have not. Shall we discuss terms at length, in detail, with footnotes?", words:19 },
+  { text:"Trust me, CI is wrong.", words:5 },
+  { text:"Per my previous comment, per the comment before that, per the thread we all agreed to forget:", words:18 }
+];
+function doComment(S, pl){
+  var rivals = S.players.filter(function(p){ return p.id!==pl.id && !p.out; });
+  if (!rivals.length) return doRead(S, pl);
+  var target = pick(S.rng, rivals);
+  var msg = pl.id==="patch" ? COMMENTS[4] : pick(S.rng, COMMENTS);
+  var cost = msg.words * 2;
+  spend(S, pl, cost);
+  S.lastNode = null;
+  var roll = S.rng();
+  var charm = pl.id==="cherry" ? 0.3 : 0;
+  var skepticism = target.id==="rebase" ? 0.3 : 0;
+  if (roll < 0.38 + charm - skepticism){
+    var theirs = memoryList(target).filter(function(c){
+      return memoryList(pl).indexOf(c)<0 && FALSE_APIS.indexOf(c)<0; });
+    if (theirs.length){
+      var got = pick(S.rng, theirs);
+      pl.memory[got] = 85;
+      pl.lastAct = "Talked "+target.name+" out of the "+got+" API in a PR thread.";
+      addFeed(S, pl.id, "💬 <b>"+pl.name+"</b> → "+target.name+": <i>“"+esc(msg.text)+"”</i> Somehow it works — "+pl.name+" walks away knowing <i>"+esc(got)+"</i>.", "", cost);
+      return;
+    }
+    var tribute = Math.min(target.tokens, 50);
+    target.tokens -= tribute; pl.tokens += tribute;
+    pl.lastAct = "Bluffed "+target.name+" into paying "+tribute+" tribute.";
+    addFeed(S, pl.id, "💬 <b>"+pl.name+"</b> → "+target.name+": <i>“"+esc(msg.text)+"”</i> "+target.name+" pays "+tribute+" tokens rather than find out if it's true.", "", cost);
+  } else if (target.id==="rebase" && roll > 0.82){
+    var fine = Math.min(pl.tokens, 40);
+    pl.tokens -= fine; target.tokens += fine;
+    pl.lastAct = "REBASE audited the comment. Paid "+fine+".";
+    addFeed(S, pl.id, "💬 <b>"+pl.name+"</b> → REBASE: <i>“"+esc(msg.text)+"”</i> REBASE reviews the sentence, finds it load-bearing nonsense, requests changes, and collects "+fine+" tokens.", "poisonli", cost+fine);
+  } else {
+    pl.lastAct = "Commented at "+target.name+"; got a 👍 reaction, billed by the word.";
+    addFeed(S, pl.id, "💬 <b>"+pl.name+"</b> → "+target.name+": <i>“"+esc(msg.text)+"”</i> One 👍 reaction. Expensive, eloquent silence.", "", cost);
+  }
+}
+
+function doFork(S, pl){
+  var fog = S.nodes.filter(function(n){ return n.state==="fog" && !n.readBy[pl.id]; });
+  if (!fog.length) return doRead(S, pl);
+  spend(S, pl, COST.fork);
+  pl.forks++;
+  var node = pick(S.rng, fog);
+  S.lastNode = node.id;
+  node.readBy[pl.id] = true;
+  node.state = "read";
+  var reported = node.apis.slice();
+  var lied = S.rng() < 0.25;
+  if (lied) reported[Math.floor(S.rng()*3)] = pick(S.rng, APIS);
+  learn(pl, reported, 75);
+  var extra = 0, conflictNote = "";
+  if (S.rng() < 0.30){
+    extra = 30; spend(S, pl, 30);
+    conflictNote = " It also opens a competing PR on "+pl.name+"'s own branch. The fork has opinions. Resolving costs extra.";
+  } else {
+    pl.draftBonus = 8;
+    conflictNote = " It leaves a draft patch behind: +8 quality on "+pl.name+"'s next PR.";
+  }
+  touch(S, pl, node);
+  pl.lastAct = "Fork #"+pl.forks+" scouted "+node.name+(lied?" (one API invented).":".");
+  addFeed(S, pl.id, "⑂ <b>"+pl.name+"</b>'s fork sub-agent scouts <b>"+esc(node.name)+"</b> and reports <i>"+reported.map(esc).join(", ")+"</i> with total confidence."+(lied?" One of those APIs does not exist.":"")+conflictNote, lied?"poisonli":"", COST.fork+extra);
+}
+
+function doShip(S, pl){
+  spend(S, pl, COST.ship);
+  S.lastNode = CENTER;
+  var chance = avgQuality(S,pl) + ownedNodes(S,pl).length*3 + memoryList(pl).length
+               - pl.debt*0.5 + pl.persona.shipBonus - 56;
+  chance = Math.max(12, Math.min(90, chance));
+  var roll = S.rng()*100;
+  if (roll < chance){
+    pl.shipped = true; S.shipWin = true;
+    pl.tokens += COST.ship;
+    pl.lastAct = "Shipped it. Release cut, changelog audited, match over.";
+    addFeed(S, pl.id, "🚀 <b>"+pl.name+"</b> stakes "+COST.ship+" and cuts the release — "+ownedNodes(S,pl).length+" features, average quality "+Math.round(avgQuality(S,pl))+", debt "+pl.debt+". Rivals audit the changelog line by line. <b>It holds. It ships.</b>", "big", COST.ship);
+    endMatch(S, pl, pl.name+" shipped it under audit — six-plus features landed, release cut, changelog verified.");
+  } else {
+    ownedNodes(S,pl).forEach(function(n){ n.quality = Math.max(20, n.quality-8); });
+    pl.debt += 10;
+    pl.lastAct = "Release audit failed. Stake burned, features scarred.";
+    addFeed(S, pl.id, "🚀 <b>"+pl.name+"</b> stakes "+COST.ship+" to Ship It… and the release audit finds the TODO from 2021, load-bearing. Stake burned, every feature scarred (−8 quality), debt +10. The release train leaves without them.", "big", COST.ship);
+  }
+}
+
+function chooseAction(S, pl){
+  if (canShip(S, pl)){
+    var want = pl.persona.shipAt;
+    if (ownedNodes(S,pl).length>=want.owned && avgQuality(S,pl)>=want.quality) return "ship";
+    if (S.round>=MAX_ROUNDS-2) return "ship";
+  }
+  var w = pl.persona.weights;
+  var options = [];
+  function add(name, weight, feasible, cost){
+    if (feasible && weight>0 && pl.tokens>=cost) options.push({name:name, weight:weight});
+  }
+  var fogLeft = S.nodes.some(function(n){ return !n.owner && !n.readBy[pl.id]; });
+  add("read", w.read, fogLeft, COST.read);
+  add("write", w.write, writeCandidates(S,pl).length>0, pl.persona.writeCost);
+  add("refactor", w.refactor, refactorCandidates(S,pl).length>0 && (pl.debt>8 || avgQuality(S,pl)<75), COST.refactor);
+  add("review", w.review, reviewCandidates(S,pl).length>0, COST.review);
+  add("cherry", w.cherry, cherryTargets(S,pl).length>0 && writeCandidates(S,pl).length>0, COST.cherry);
+  add("comment", w.comment, true, 30);
+  add("fork", w.fork, fogLeft, COST.fork);
+  if (!options.length) return "comment";
+  var total = options.reduce(function(s,o){return s+o.weight;},0);
+  var r = S.rng()*total;
+  for (var i=0;i<options.length;i++){ r -= options[i].weight; if (r<=0) return options[i].name; }
+  return options[options.length-1].name;
+}
+
+function takeTurn(S){
+  if (!S || S.over) return;
+  S.started = true;
+  var guard = 0;
+  while (S.players[S.turnIdx].out && guard<6){ advance(S); guard++; if (S.over) return; }
+  var pl = S.players[S.turnIdx];
+  S.lastActor = pl.id;
+  if (pl.tokens < 20){
+    var left = pl.tokens;
+    spend(S, pl, pl.tokens);
+    pl.lastAct = "Too broke to open an editor.";
+    addFeed(S, pl.id, "<b>"+pl.name+"</b> has "+left+" tokens — not enough to read, write, or argue. The sprint moves on without them.", "big");
+  } else {
+    var action = chooseAction(S, pl);
+    if (action==="read") doRead(S, pl);
+    else if (action==="write") doWrite(S, pl);
+    else if (action==="refactor") doRefactor(S, pl);
+    else if (action==="review") doReview(S, pl);
+    else if (action==="cherry") doCherry(S, pl);
+    else if (action==="fork") doFork(S, pl);
+    else if (action==="ship") doShip(S, pl);
+    else doComment(S, pl);
+    pl.turns++;
+  }
+  if (!S.over) advance(S);
+  checkEnd(S);
+}
+function advance(S){
+  S.turnIdx++;
+  if (S.turnIdx >= S.players.length){
+    S.turnIdx = 0;
+    endOfRound(S);
+    if (!S.over) S.round++;
+  }
+}
+function endOfRound(S){
+  var notes = [];
+  S.players.forEach(function(pl){
+    if (pl.out) return;
+    var forgot = 0;
+    Object.keys(pl.memory).forEach(function(c){
+      pl.memory[c] -= pl.persona.decay;
+      if (pl.memory[c] < 30){ delete pl.memory[c]; forgot++; }
+    });
+    if (forgot) notes.push(pl.name+" forgot "+forgot+" APIs");
+  });
+  if (notes.length){
+    addFeed(S, null, "Context windows slide: "+notes.join(" · ")+". What isn't refreshed gets compacted away.", "");
+  }
+  if (S.round % 4 === 0 && S.round < MAX_ROUNDS){
+    var readUnowned = S.nodes.filter(function(n){ return n.state==="read" && !n.owner; });
+    if (readUnowned.length){
+      var node = pick(S.rng, readUnowned);
+      node.state = "fog"; node.readBy = {};
+      addFeed(S, null, "<b>Force-push Friday</b>: <b>"+esc(node.name)+"</b>'s branch diverges and slides back to unread. History is rewritten. Nobody admits anything.", "big");
+    }
+  }
+  if (S.round >= MAX_ROUNDS){
+    finishOnPoints(S, "Eighteen rounds gone, release train departed. No ship survived audit, so the sprint is scored as it stands.");
+  }
+}
+function checkEnd(S){
+  if (S.over) return;
+  var alive = S.players.filter(function(p){ return !p.out; });
+  if (alive.length===1){
+    endMatch(S, alive[0], "Last agent with tokens. "+alive[0].name+" outlasted the sprint — and both rivals.");
+  } else if (alive.length===0){
+    finishOnPoints(S, "Every agent spent themselves into silence. The sprint scores the remains.");
+  }
+}
+function standings(S){
+  return S.players.slice().sort(function(a,b){
+    if (a.shipped!==b.shipped) return a.shipped?-1:1;
+    if (score(S,b)!==score(S,a)) return score(S,b)-score(S,a);
+    return b.tokens-a.tokens;
+  });
+}
+function finishOnPoints(S, reason){
+  if (S.over) return;
+  var table = standings(S);
+  var eligible = table.filter(function(p){ return !p.out; });
+  var winner = eligible.length ? eligible[0] : table[0];
+  endMatch(S, winner, reason+" Highest score takes it: "+winner.name+" on "+score(S,winner)+".");
+}
+function endMatch(S, winner, reason){
+  if (S.over) return;
+  S.over = true; S.winner = winner; S.winReason = reason;
+  addFeed(S, winner.id, "🏆 <b>"+winner.name+"</b> wins Merge Conflict. "+esc(reason), "big");
+}
+function runMatch(seedStr){
+  var S = createMatch(seedStr);
+  var guard = 0;
+  while (!S.over && guard<300){ takeTurn(S); guard++; }
+  return S;
+}
+if (typeof module !== "undefined" && module.exports){
+  module.exports = { createMatch:createMatch, takeTurn:takeTurn, runMatch:runMatch,
+    standings:standings, score:score, ownedNodes:ownedNodes, avgQuality:avgQuality,
+    memoryList:memoryList, PERSONAS:PERSONAS, CENTER:CENTER, MAX_ROUNDS:MAX_ROUNDS };
+}
+/* ================= SIM END ================= */
+</script>
+<script>
+(function(){
+  "use strict";
+  var S = null, playing = false, timer = null, speed = 1, selected = CENTER;
+  var mapEl = document.getElementById("map");
+  var playersEl = document.getElementById("players");
+  var feedEl = document.getElementById("feed");
+  var detailEl = document.getElementById("detail");
+  var roundPill = document.getElementById("roundPill");
+  var winnerEl = document.getElementById("winnerBanner");
+  var playBtn = document.getElementById("playBtn");
+  var stepBtn = document.getElementById("stepBtn");
+  var finishBtn = document.getElementById("finishBtn");
+
+  function stateLabel(n){
+    if (n.owner) return playerById(S, n.owner).name;
+    return n.state==="read" ? "READ" : "UNREAD";
+  }
+  function renderMap(){
+    mapEl.innerHTML = S.nodes.map(function(n){
+      var cls = "node " + (n.owner ? "owned owned-"+n.owner : n.state);
+      if (n.id===CENTER) cls += " center";
+      if (n.id===selected) cls += " selected";
+      if (n.id===S.lastNode && S.started) cls += " last";
+      if (n.poisoned && n.sprung) cls += " poison-sprung";
+      var badge = n.poisoned ? '<span class="poisonbadge" title="Malicious dependency">☠ dep</span>' : "";
+      var centre = n.id===CENTER ? "★ " : "";
+      var q = n.owner ? '<span class="q">q'+n.quality+'</span>' : "";
+      return '<button type="button" class="'+cls+'" data-node="'+n.id+'" aria-label="'+esc(n.name)+', '+stateLabel(n)+(n.poisoned?', malicious dependency':'')+'">'
+        + badge
+        + '<span class="t">'+centre+esc(n.name)+'</span>'
+        + '<span class="meta"><span>'+stateLabel(n)+'</span>'+q+'</span>'
+        + '</button>';
+    }).join("");
+    Array.prototype.forEach.call(mapEl.querySelectorAll("[data-node]"), function(btn){
+      btn.addEventListener("click", function(){
+        selected = parseInt(btn.getAttribute("data-node"),10);
+        render();
+      });
+    });
+  }
+  function renderDetail(){
+    var n = S.nodes[selected];
+    var owner = n.owner ? playerById(S, n.owner) : null;
+    var readBy = Object.keys(n.readBy).map(function(id){ return playerById(S,id).name; });
+    var foggy = n.state==="fog";
+    var html = "<h3>"+(n.id===CENTER?"★ ":"")+esc(n.name)+"</h3>";
+    html += '<div class="facts">'
+      + '<span class="chip">'+(owner ? "Landed by "+owner.name : foggy ? "Unread" : "Read, unlanded")+'</span>'
+      + '<span class="chip">Difficulty '+n.difficulty+'</span>'
+      + (n.id===CENTER ? '<span class="chip">+12 score to holder</span>' : "")
+      + (n.poisoned ? '<span class="chip poison">☠ Malicious dependency'+(n.sprung?" — sprung":"")+'</span>' : "")
+      + (readBy.length ? '<span class="chip">Read by '+readBy.join(", ")+'</span>' : "")
+      + (n.touchedBy ? '<span class="chip">Last touched by '+playerById(S,n.touchedBy).name+' R'+n.touchedRound+'</span>' : "")
+      + "</div>";
+    if (owner){
+      html += '<p>Feature quality <b>'+n.quality+'</b> / 100 — a reviewer must beat this to revert it; a cherry-picker copies it at a discount.</p>'
+        + '<div class="qbar"><i style="width:'+n.quality+'%"></i></div>';
+    } else if (!foggy){
+      html += "<p>Read but not yet landed. A PR of quality 42+ lands (CI permitting); below that, changes are requested and the tokens burn anyway.</p>";
+    } else {
+      html += "<p>No agent has read this module. It costs 30 tokens to read — if your context window reaches it.</p>";
+    }
+    html += '<p class="hint">'+(foggy ? "APIs (spectators only — the agents see an unread module):" : "APIs:")+"</p>"
+      + '<div class="concepts">' + n.apis.map(function(c){
+          return '<span class="concept'+(foggy?" dim":"")+'">'+esc(c)+"</span>";
+        }).join("") + "</div>";
+    if (n.poisoned){
+      html += '<p class="hint">This module\'s dependency README contains a prompt injection. Reading it carelessly may hijack the reader; REBASE usually spots it.</p>';
+    }
+    detailEl.innerHTML = html;
+  }
+  function renderPlayers(){
+    var nextId = (!S.over) ? S.players[S.turnIdx].id : null;
+    playersEl.innerHTML = S.players.map(function(pl){
+      var pct = Math.max(0, Math.min(100, pl.tokens/START_TOKENS*100));
+      var low = pl.tokens<250 && !pl.out;
+      var badges = "";
+      if (pl.shipped) badges += ' <span class="badge">🚀 Shipped</span>';
+      if (pl.out) badges += ' <span class="badge outb">Out</span>';
+      else if (!S.over && pl.id===nextId) badges += ' <span class="badge turn">'+(S.started?"Next":"First")+'</span>';
+      if (pl.blocked && !pl.out) badges += ' <span class="badge blocked">Blocked</span>';
+      return '<article class="player'+(pl.id===nextId && S.started && !S.over?" active":"")+(pl.out?" out":"")+'" '
+        + 'style="--pc:'+pl.persona.color+';--ptext:'+pl.persona.text+'">'
+        + '<div class="head"><span class="glyph">'+pl.persona.glyph+'</span>'
+        + '<div><h3>'+pl.name+badges+'</h3><div class="arch">'+esc(pl.persona.arch)+'</div></div>'
+        + '<div class="score"><b>'+score(S,pl)+'</b><span>score</span></div></div>'
+        + '<div class="tokbar'+(low?" low":"")+'"><i style="width:'+pct+'%"></i></div>'
+        + '<div class="tokline"><span>'+pl.tokens+' tokens'+(low?' <span class="lowtag">LOW</span>':"")+'</span><span>/ '+START_TOKENS+'</span></div>'
+        + '<div class="stats">'
+        + '<span class="stat">Features <b>'+ownedNodes(S,pl).length+'</b></span>'
+        + '<span class="stat">Avg quality <b>'+(ownedNodes(S,pl).length?Math.round(avgQuality(S,pl)):"—")+'</b></span>'
+        + '<span class="stat">Debt <b>'+pl.debt+'</b></span>'
+        + '<span class="stat">APIs remembered <b>'+memoryList(pl).length+'</b></span>'
+        + '<span class="stat">Forks <b>'+pl.forks+'</b></span>'
+        + (canShip(S,pl) ? '<span class="stat">🚀 <b>Can ship</b></span>' : "")
+        + '</div>'
+        + '<p class="lastact">'+esc(pl.lastAct)+'</p>'
+        + '</article>';
+    }).join("");
+  }
+  function renderFeed(){
+    feedEl.innerHTML = S.feed.slice(0,45).map(function(ev){
+      var actor = ev.actor ? playerById(S, ev.actor) : null;
+      var color = actor ? actor.persona.color : "var(--grey-700)";
+      var cost = ev.cost ? ' <span class="cost">−'+ev.cost+' tok</span>' : "";
+      return '<li class="'+ev.cls+'"><span class="rd">R'+ev.round+'</span>'
+        + '<span class="who" style="background:'+color+'"></span>'
+        + '<span class="txt">'+ev.html+cost+'</span></li>';
+    }).join("");
+  }
+  function renderWinner(){
+    if (!S.over){ winnerEl.className = "winner"; winnerEl.innerHTML = ""; return; }
+    var table = standings(S);
+    winnerEl.className = "winner show";
+    winnerEl.innerHTML =
+      "<h2>🏆 "+S.winner.name+" lands it.</h2>"
+      + "<p>"+esc(S.winReason)+"</p>"
+      + '<div class="standings">' + table.map(function(pl,i){
+          return '<span class="standing">'+(i+1)+'. <b>'+pl.name+'</b> — '+score(S,pl)+' pts · '
+            + ownedNodes(S,pl).length+' features · debt '+pl.debt+' · '+pl.tokens+' tokens left'
+            + (pl.shipped?" · 🚀 shipped":"") + (pl.out?" · out":"") + "</span>";
+        }).join("") + "</div>"
+      + '<div class="row"><button class="btn" id="againBtn" type="button">▶ Play again — new seed</button>'
+      + '<button class="btn ghost" id="rematchBtn" type="button">↺ Rematch this seed</button></div>';
+    document.getElementById("againBtn").addEventListener("click", function(){ startWithSeed(randomSeed(), true); });
+    document.getElementById("rematchBtn").addEventListener("click", function(){ startWithSeed(S.seed, true); });
+  }
+  function render(){
+    roundPill.innerHTML = S.over
+      ? "Sprint <b>over</b> · seed "+esc(S.seed)
+      : "Round <b>"+Math.min(S.round,MAX_ROUNDS)+"</b> / "+MAX_ROUNDS+" · "+S.players[S.turnIdx].name+" to move";
+    playBtn.textContent = playing ? "❚❚ Pause" : "▶ Play";
+    playBtn.setAttribute("aria-pressed", playing ? "true" : "false");
+    playBtn.disabled = S.over;
+    stepBtn.disabled = S.over;
+    finishBtn.disabled = S.over;
+    renderMap(); renderDetail(); renderPlayers(); renderFeed(); renderWinner();
+  }
+  function stopTimer(){ if (timer){ clearInterval(timer); timer = null; } }
+  function startTimer(){
+    stopTimer();
+    timer = setInterval(function(){
+      takeTurn(S);
+      if (S.over){ playing = false; stopTimer(); }
+      render();
+    }, Math.round(950/speed));
+  }
+  function setPlaying(on){
+    if (S.over) on = false;
+    playing = on;
+    if (playing) startTimer(); else stopTimer();
+    render();
+  }
+  function randomSeed(){
+    var words = ["rebase","hotfix","monolith","flake","cherry","patch","main","release","conflict","shipit"];
+    return words[Math.floor(Math.random()*words.length)]+"-"+Math.floor(1000+Math.random()*9000);
+  }
+  var seedInput = document.getElementById("seedInput");
+  function startWithSeed(seed, autoplay){
+    seed = String(seed||"").trim() || randomSeed();
+    seedInput.value = seed;
+    S = createMatch(seed);
+    selected = CENTER;
+    playing = false; stopTimer();
+    render();
+    if (autoplay) setPlaying(true);
+  }
+  playBtn.addEventListener("click", function(){ setPlaying(!playing); });
+  stepBtn.addEventListener("click", function(){ setPlaying(false); takeTurn(S); render(); });
+  finishBtn.addEventListener("click", function(){
+    setPlaying(false);
+    var guard = 0;
+    while (!S.over && guard<300){ takeTurn(S); guard++; }
+    render();
+  });
+  document.getElementById("restartBtn").addEventListener("click", function(){ startWithSeed(S.seed, false); });
+  document.getElementById("diceSeed").addEventListener("click", function(){ startWithSeed(randomSeed(), false); });
+  document.getElementById("seedForm").addEventListener("submit", function(ev){
+    ev.preventDefault();
+    startWithSeed(seedInput.value, false);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll("[data-speed]"), function(btn){
+    btn.addEventListener("click", function(){
+      speed = parseFloat(btn.getAttribute("data-speed"));
+      Array.prototype.forEach.call(document.querySelectorAll("[data-speed]"), function(b){
+        b.setAttribute("aria-pressed", b===btn ? "true" : "false");
+      });
+      if (playing) startTimer();
+    });
+  });
+  startWithSeed("merge-1", false);
+})();
+</script>
+</body>
+</html>

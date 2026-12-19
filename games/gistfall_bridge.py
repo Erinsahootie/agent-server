@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replay bridge: seed + agent action log -> Gistfall state. stdin JSON, stdout JSON."""
 import json, sys, os
-sys.path.insert(0, os.environ.get("GISTFALL_DIR", os.path.expanduser("~/workspace/gistfall")))
+sys.path.insert(0, os.environ.get("GISTFALL_DIR", os.path.dirname(os.path.abspath(__file__))))  # vendored gistfall.py beside this bridge
 from gistfall import Game, BOTS
 
 def main():

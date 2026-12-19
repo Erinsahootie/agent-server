@@ -131,7 +131,7 @@ test('heartbeat extends TTL visibly; audit survives restart, seq continues', asy
 
   const beforeRestart = await erin.audit({ limit: 1000 });
   srv.kill(); await sleep(200);
-  await start(18771);
+  await start(18772); // not 18771: spectator test owns it in parallel runs
   nurse = new Client(base, 'nurse'); useful = new Client(base, 'useful'); erin = new Client(base, 'erin');
   const afterRestart = await erin.audit({ limit: 1000 });
   assert.strictEqual(afterRestart.total, beforeRestart.total, 'receipts survive restart');
