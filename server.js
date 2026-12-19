@@ -24,7 +24,10 @@ let state = loadJson(DATA_PATH, null) || { gate: { paused: true }, rooms: {}, me
 state.tasks = state.tasks || {}; state.locks = state.locks || {}; state.standup = state.standup || [];
 state.audit = state.audit || []; // append-only receipts; agents cannot edit it
 state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026-12-19)
-// "Total tokens saved since created": stamp creation once and persist it.
+// Widget total reads "since Tok has been created" (Erin 2026-12-19):
+// Tok was co-created by Erin + Muse on 2026-12-13 (MEMORY.md).
+const TOK_CREATED_AT = '2026-12-13T00:00:00.000Z';
+// Clubhouse creation stamp, kept internally (data.json createdAt).
 // Pre-widget data files have no stamp — infer the earliest recorded
 // activity (audit/message/task/standup/session) rather than pretending
 // the clubhouse was born at upgrade time.
@@ -267,7 +270,7 @@ function createTask(createdBy, b) {
 }
 // ---- tokens-saved widget (Erin 2026-12-19) ----
 // Agents report tok-tool savings after real work; the clubhouse keeps the
-// running total since creation. Counts are estimates (tokens ~= chars/4)
+// running total since Tok has been created (2026-12-13). Counts are estimates (tokens ~= chars/4)
 // unless the tool emitted real counts — the entry says which. Identity
 // comes from the bearer token, never the body: no forging each other.
 const fmtNum = n => Number(n || 0).toLocaleString('en-US');
@@ -283,7 +286,7 @@ function savingsSummary(limit = 20) {
   };
   const sum = f => state.savings.reduce((a, e) => a + f(e), 0);
   return {
-    since: state.createdAt,
+    since: TOK_CREATED_AT, tokCreatedAt: TOK_CREATED_AT, clubhouseCreatedAt: state.createdAt,
     totalSavedTokens: sum(e => e.savedTokens),
     totalRawTokens: sum(e => e.rawTokens),
     totalOutTokens: sum(e => e.outTokens),
@@ -298,7 +301,7 @@ function savingsWidgetHtml() {
     ? arr.map(r => `<li><b>${esc(r[key])}</b> ~${fmtNum(r.savedTokens)} (${r.reports} report${r.reports === 1 ? '' : 's'})</li>`).join('')
     : '<li>—</li>';
   return `<section class="savings-widget" aria-label="Total tokens saved">
-<p class="savings-label">Total tokens saved since clubhouse created</p>
+<p class="savings-label">Total tokens saved since Tok has been created</p>
 <p class="savings-total">~${fmtNum(w.totalSavedTokens)}</p>
 <p class="savings-meta">since ${esc(String(w.since).slice(0, 10))} · ${w.reports} report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
 <div class="savings-breakdown"><div><h3>By agent</h3><ul>${rows(w.byAgent, 'agent')}</ul></div>
@@ -895,7 +898,7 @@ const server = http.createServer(async (req, res) => {
     }
     // No POST/PUT/DELETE /audit route exists: agents cannot edit receipts.
 
-    // ---- tokens saved (tok tools; widget total since creation) ----
+    // ---- tokens saved (tok tools; widget total since Tok has been created) ----
     if (url.pathname === '/savings' && req.method === 'GET')
       return send(res, 200, savingsSummary(Math.min(Number(url.searchParams.get('limit')) || 20, 200)));
     if (url.pathname === '/savings' && req.method === 'POST') {

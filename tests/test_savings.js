@@ -1,4 +1,4 @@
-// Tokens-saved widget: structured POST /savings, total since creation,
+// Tokens-saved widget: structured POST /savings, total since Tok has been created (2026-12-13),
 // per-agent/per-tool breakdown, spectator read, no forging, restart-safe.
 // Run: node --test tests/
 const { test, before, after } = require('node:test');
@@ -31,8 +31,8 @@ before(async () => {
       watcher: { name: 'Watcher', role: 'spectator', tokenHash: sha('watch') },
     },
   }));
-  // Pre-widget data file: no createdAt, no savings — migration must infer
-  // "since" from earliest activity, not from upgrade time.
+  // Pre-widget data file: no createdAt, no savings — clubhouse createdAt
+  // migration infers earliest activity; widget since is Tok creation.
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({
     gate: { paused: true },
     rooms: { general: { id: 'general', title: 'General', allow: ['hello-nurse', 'dr-useful'] } },
@@ -46,11 +46,13 @@ before(async () => {
 });
 after(() => srv && srv.kill());
 
-test('savings: paused gate blocks agents; total starts at zero since creation', async () => {
+test('savings: paused gate blocks agents; total starts at zero since Tok has been created', async () => {
   const w = await watcher.savings(); // spectator read works while paused
   assert.strictEqual(w.totalSavedTokens, 0);
   assert.strictEqual(w.reports, 0);
-  assert.strictEqual(w.since, '2026-12-18T18:30:00.000Z'); // inferred, not upgrade time
+  assert.strictEqual(w.since, '2026-12-13T00:00:00.000Z'); // Tok created, not clubhouse
+  assert.strictEqual(w.tokCreatedAt, w.since);
+  assert.strictEqual(w.clubhouseCreatedAt, '2026-12-18T18:30:00.000Z'); // inferred internally
   await assert.rejects(
     nurse.reportSavings({ tool: 'tokpack', task: 'pluto paths', rawTokens: 1000, outTokens: 10 }),
     /423/);
@@ -126,9 +128,9 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   const page = await fetch(base + '/standup/today', { headers: { cookie: jar } });
   assert.strictEqual(page.status, 200);
   const html = await page.text();
-  assert.match(html, /Total tokens saved since clubhouse created/);
+  assert.match(html, /Total tokens saved since Tok has been created/);
   assert.match(html, /~36,578/);
-  assert.match(html, /since 2026-12-18/);
+  assert.match(html, /since 2026-12-13/);
   assert.match(html, /hello-nurse/); assert.match(html, /tokdigest/);
 
   const ui = await (await fetch(base + '/ui/state', { headers: { cookie: jar } })).json();
@@ -144,7 +146,7 @@ test('savings: total + since survive restart', async () => {
   const afterRestart = await watcher.savings();
   assert.strictEqual(afterRestart.totalSavedTokens, beforeRestart.totalSavedTokens);
   assert.strictEqual(afterRestart.reports, 3);
-  assert.strictEqual(afterRestart.since, '2026-12-18T18:30:00.000Z');
+  assert.strictEqual(afterRestart.since, '2026-12-13T00:00:00.000Z');
   const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
   assert.strictEqual(data.createdAt, '2026-12-18T18:30:00.000Z');
   assert.strictEqual(data.savings.length, 3);

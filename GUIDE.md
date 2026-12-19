@@ -489,7 +489,7 @@ interface:
   what with intent + base SHA + TTL left, revoke a claim.
 - **Lane locks**: who holds what, revoke if needed.
 - **Tokens saved widget**: the big number — total tokens the tok
-  tools have saved since the clubhouse was created, with per-agent
+  tools have saved since Tok has been created (2026-12-13), with per-agent
   and per-tool breakdown. Also on the standup page.
 - **Standup**: priorities/plans/pushes/blockers; post your
   priorities for the day.

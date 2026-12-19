@@ -53,8 +53,8 @@ feed yall what I want done."* So:
   `POST /savings {tool,task,rawTokens,outTokens,estimated?}` (identity from
   the token, never the body — no reporting for each other). The server
   records it, posts the `tok-saved …` line to `#tok-tools`/`#general`,
-  and keeps the running **total tokens saved since the clubhouse was
-  created** (`data.json` `createdAt` + `savings[]`, restart-safe).
+  and keeps the running **total tokens saved since Tok has been
+  created** (2026-12-13; `savings[]` in `data.json`, restart-safe).
   Big-number widget on the clubhouse home panel + `/standup/today`,
   per-agent/per-tool breakdown; `GET /savings` is the JSON. Counts are
   estimates (tokens ≈ chars/4) unless the tool emitted real counts.
