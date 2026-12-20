@@ -11,8 +11,11 @@
 #   - pull is fast-forward only; dirty tree or diverged branch = refuse + report
 #     (untracked build output — target/, build/, builds/, dist/, node_modules/,
 #     __pycache__/ at any depth, *.bak-box backups, and built
-#     runtime/*-runtime binaries — never blocks; modified tracked files
-#     and real untracked source files still do)
+#     runtime/*-runtime binaries — never blocks; mode-only tracked
+#     changes (executable bit, content identical) never block either;
+#     content changes and real untracked source files still do)
+#   - after a pull/clone, tracked *.sh files are made executable, so
+#     scripts that land 644 never need a manual chmod
 #   - every command is echoed before it runs; --dry-run only echoes
 #   - Ctrl-C stops the current action, nothing is left half-scripted
 #
@@ -438,6 +441,36 @@ is_build_artifact() { # path
   esac
 }
 
+# Mode-only tracked change: content identical to HEAD in both index
+# and worktree, only the executable bit differs. Scripts land 644 via
+# snapshot pushes, Erin chmods +x on the box, and git then counts
+# them modified forever (pluto/tok-tools/rustv pull-all blockers
+# 2026-12-19). Those never block. Any content difference — even one
+# line, even with a mode change too — still blocks. Verified by blob
+# hash, not line counts, so binary files are handled too.
+is_mode_only() { # dir path
+  local head_blob index_blob work_hash
+  [ -f "$1/$2" ] && [ ! -L "$1/$2" ] || return 1
+  head_blob="$(git -C "$1" rev-parse -q --verify "HEAD:$2" 2>/dev/null)" || return 1
+  index_blob="$(git -C "$1" rev-parse -q --verify ":$2" 2>/dev/null)" || return 1
+  [ "$index_blob" = "$head_blob" ] || return 1
+  work_hash="$(git -C "$1" hash-object --path="$2" -- "$2" 2>/dev/null)" || return 1
+  [ "$work_hash" = "$head_blob" ]
+}
+
+mode_only_paths() { # dir -> tracked paths with mode-only changes
+  local line path
+  git -C "$1" status --porcelain --untracked-files=no | while IFS= read -r line; do
+    case "${line:0:2}" in
+      " M"|"M "|"MM") ;;
+      *) continue ;;
+    esac
+    path="${line:3}"
+    path="${path%\"}"; path="${path#\"}"
+    if is_mode_only "$1" "$path"; then printf '%s\n' "$path"; fi
+  done
+}
+
 blocking_status() { # dir -> porcelain lines that block a pull
   local line path
   # Two passes, so git skips artifact trees during the scan instead of
@@ -467,8 +500,28 @@ blocking_status() { # dir -> porcelain lines that block a pull
     if [ "${line:0:2}" = "??" ] && is_build_artifact "$path"; then
       continue
     fi
+    case "${line:0:2}" in
+      " M"|"M "|"MM")
+        if is_mode_only "$1" "$path"; then continue; fi ;;
+    esac
     printf '%s\n' "$line"
   done
+}
+
+# Tracked shell scripts land 644 via snapshot pushes; make them
+# executable after every pull/clone so Erin never chmods by hand
+# ("yeah if u dont make em excutable then i gotta do it", 2026-12-19).
+# Only tracked *.sh; failures are reported, never fatal. The mode
+# diff this creates vs upstream is mode-only, so it never blocks the
+# next pull (see is_mode_only / do_pull).
+make_scripts_executable() { # repo dir
+  local f n=0 failed=0
+  while IFS= read -r -d '' f; do
+    if chmod +x "$2/$f" 2>/dev/null; then n=$((n+1)); else failed=$((failed+1)); fi
+  done < <(git -C "$2" ls-files -z -- '*.sh')
+  [ "$n" -gt 0 ] && echo "+ chmod +x $n tracked .sh files in $1"
+  [ "$failed" -gt 0 ] && echo "erin.sh: warning: chmod +x failed on $failed tracked .sh files in $1" >&2
+  return 0
 }
 
 do_pull() { # repo — fast-forward only, refuse dirty/diverged
@@ -482,6 +535,7 @@ do_pull() { # repo — fast-forward only, refuse dirty/diverged
       echo "+ git clone $url \"$dir\""
       git clone "$url" "$dir" || return 1
       echo "erin.sh: $repo cloned at $(git -C "$dir" log --oneline -1)"
+      make_scripts_executable "$repo" "$dir"
       return 0
     fi
     echo "erin.sh: $dir is not a git checkout — not pulling" >&2
@@ -494,11 +548,34 @@ do_pull() { # repo — fast-forward only, refuse dirty/diverged
     printf '%s\n' "$blockers" | head -10 >&2
     return 1
   fi
+  # Mode-only changes don't block us, but git itself refuses an ff
+  # pull that would overwrite them (verified: local +x + upstream
+  # edit to same file = "local changes would be overwritten").
+  # Content is identical to HEAD, so resetting them loses nothing:
+  # record which were executable, reset, pull, re-apply.
+  local mode_paths=() exec_paths=() p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    mode_paths+=("$p")
+    [ -x "$dir/$p" ] && exec_paths+=("$p")
+  done <<EOF
+$(mode_only_paths "$dir")
+EOF
+  if [ "${#mode_paths[@]}" -gt 0 ]; then
+    echo "+ git -C \"$dir\" restore --staged --worktree -- ${mode_paths[*]} (mode-only, content identical)"
+    git -C "$dir" restore --staged --worktree -- "${mode_paths[@]}" || {
+      echo "erin.sh: warning: could not reset mode-only files in $repo; pull may refuse" >&2
+    }
+  fi
   if ! git -C "$dir" pull --ff-only; then
+    # put the executable bits back the way we found them
+    for p in "${exec_paths[@]}"; do [ -e "$dir/$p" ] && chmod +x "$dir/$p" 2>/dev/null; done
     echo "erin.sh: pull refused (diverged or no upstream) — nothing changed." >&2
     return 1
   fi
   echo "erin.sh: $repo now at $(git -C "$dir" log --oneline -1)"
+  for p in "${exec_paths[@]}"; do [ -e "$dir/$p" ] && chmod +x "$dir/$p" 2>/dev/null; done
+  make_scripts_executable "$repo" "$dir"
 }
 
 list_json() {

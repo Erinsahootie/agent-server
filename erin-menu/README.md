@@ -43,7 +43,13 @@ still pick an action). Untracked build output never blocks a pull:
 `target/`, `build/`, `builds/`, `dist/`, `node_modules/`, `__pycache__/` at any
 depth, `*.bak-box` backups, and built `runtime/*-runtime` binaries.
 Modified tracked files and real untracked source still refuse
-(including tracked files inside build dirs). The dirty check makes
+(including tracked files inside build dirs). Mode-only tracked
+changes — executable bit differs, content identical, the usual
+snapshot-push-644-then-chmod state — never block; they're reset
+before the pull (git itself would refuse an ff pull overwriting
+them) and the executable bit is re-applied after. After every
+pull/clone, tracked `*.sh` files are made executable, so scripts
+never need a manual chmod. The dirty check makes
 git skip artifact trees during its scan, so a huge `target/` can't
 make pull-all appear hung (pluto, 2026-12-19).
 Every command echoes with a `+` before it runs.

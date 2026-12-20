@@ -167,6 +167,78 @@ case "$out" in
   *"builds/keep.txt"*) echo "tracked-in-builds refusal ok" ;;
   *) echo "FAIL: refusal missing builds/keep.txt: $out"; fail=1 ;;
 esac
+# mode-only tracked changes never block; scripts land executable.
+# (Snapshot pushes land .sh 644, Erin chmods +x, git counts it
+# modified forever — pluto/tok-tools/rustv blockers 2026-12-19.)
+git -C "$tmp/pluto" checkout -q -- builds/keep.txt
+mkdir -p "$tmp/pluto/sub"
+printf '#!/bin/sh\necho build\n' > "$tmp/pluto/build.sh"
+printf '#!/bin/sh\necho tool\n' > "$tmp/pluto/sub/tool.sh"
+printf '#!/usr/bin/env tok\necho janitor\n' > "$tmp/pluto/janitor.tok"
+git -C "$tmp/pluto" add build.sh sub/tool.sh janitor.tok
+git -C "$tmp/pluto" -c user.email=t@t -c user.name=t commit -q -m scripts
+git -C "$tmp/pluto" push -q
+printf '#!/bin/sh\necho scratch\n' > "$tmp/pluto/scratch.sh"
+chmod +x "$tmp/pluto/build.sh" "$tmp/pluto/janitor.tok"
+# scratch.sh is untracked source: it blocks, mode-only files don't
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: untracked scratch.sh not refused"; fail=1; }
+case "$out" in
+  *"scratch.sh"*) echo "untracked-script refusal ok" ;;
+  *) echo "FAIL: refusal missing scratch.sh: $out"; fail=1 ;;
+esac
+case "$out" in
+  *"build.sh"*|*"janitor.tok"*) echo "FAIL: refusal lists mode-only files: $out"; fail=1 ;;
+esac
+rm "$tmp/pluto/scratch.sh"
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "mode-only pull ok"
+else
+  echo "FAIL: mode-only tree blocked pull"; fail=1
+fi
+# after pull: tracked .sh executable (root + nested), recorded +x
+# non-.sh kept, nothing else touched
+[ -x "$tmp/pluto/build.sh" ] || { echo "FAIL: build.sh not executable after pull"; fail=1; }
+[ -x "$tmp/pluto/sub/tool.sh" ] || { echo "FAIL: sub/tool.sh not executable after pull"; fail=1; }
+[ -x "$tmp/pluto/janitor.tok" ] || { echo "FAIL: janitor.tok lost +x after pull"; fail=1; }
+echo "post-pull executable ok"
+# staged mode-only also pulls ok
+git -C "$tmp/pluto" add build.sh
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "staged mode-only pull ok"
+else
+  echo "FAIL: staged mode-only blocked pull"; fail=1
+fi
+# upstream edits build.sh while local is mode-only +x: ff pull must
+# succeed (git alone refuses: local changes would be overwritten),
+# content updates, +x kept
+git clone -q "$tmp/remote.git" "$tmp/upstream" 2>/dev/null
+echo upstream-edit >> "$tmp/upstream/build.sh"
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qam upstream-edit
+git -C "$tmp/upstream" push -q
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "mode-only + upstream edit pull ok"
+else
+  echo "FAIL: mode-only + upstream edit blocked pull"; fail=1
+fi
+grep -q upstream-edit "$tmp/pluto/build.sh" || { echo "FAIL: upstream edit not pulled"; fail=1; }
+[ -x "$tmp/pluto/build.sh" ] || { echo "FAIL: build.sh lost +x after upstream-edit pull"; fail=1; }
+# content+mode change still refuses
+echo local-edit >> "$tmp/pluto/build.sh"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: content+mode change not refused"; fail=1; }
+case "$out" in
+  *"build.sh"*) echo "content+mode refusal ok" ;;
+  *) echo "FAIL: refusal missing build.sh: $out"; fail=1 ;;
+esac
+# content-only change still refuses
+git -C "$tmp/pluto" checkout -q -- build.sh
+chmod -x "$tmp/pluto/build.sh"
+echo local-edit >> "$tmp/pluto/build.sh"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: content-only change not refused"; fail=1; }
+case "$out" in
+  *"build.sh"*) echo "content-only refusal ok" ;;
+  *) echo "FAIL: refusal missing build.sh: $out"; fail=1 ;;
+esac
+git -C "$tmp/pluto" checkout -q -- build.sh
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "ALL TESTS PASSED" || echo "TESTS FAILED"
