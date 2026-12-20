@@ -1,4 +1,4 @@
-// Tokens-saved widget: structured POST /savings, measured total since clubhouse creation (no seed),
+// Tokens-saved widget: structured POST /savings, measured total since reporting began (no seed),
 // per-agent/per-tool breakdown, spectator read, no forging, restart-safe.
 // Run: node --test tests/
 const { test, before, after } = require('node:test');
@@ -32,7 +32,8 @@ before(async () => {
     },
   }));
   // Pre-widget data file: no createdAt, no savings — clubhouse createdAt
-  // migration infers earliest activity; widget since is clubhouse creation.
+  // migration infers earliest activity, but widget since is when the
+  // reporting-back feature landed (2141e1c), not clubhouse creation.
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({
     gate: { paused: true },
     rooms: { general: { id: 'general', title: 'General', allow: ['hello-nurse', 'dr-useful'] } },
@@ -46,7 +47,7 @@ before(async () => {
 });
 after(() => srv && srv.kill());
 
-test('savings: paused gate blocks agents; total is measured-only since clubhouse creation, no seed', async () => {
+test('savings: paused gate blocks agents; total is measured-only since reporting began, no seed', async () => {
   const w = await watcher.savings(); // spectator read works while paused
   assert.strictEqual(w.totalSavedTokens, 0); // measured only, guesstimate seed removed
   assert.strictEqual(w.measuredSavedTokens, 0);
@@ -54,8 +55,10 @@ test('savings: paused gate blocks agents; total is measured-only since clubhouse
   assert.strictEqual('tokCreatedAt' in w, false);
   assert.deepStrictEqual(w.byAgent, []);
   assert.strictEqual(w.reports, 0);
-  assert.strictEqual(w.since, '2026-12-18T18:30:00.000Z'); // clubhouse creation / reporting era
-  assert.strictEqual(w.clubhouseCreatedAt, w.since);
+  assert.strictEqual(w.since, '2026-12-19T19:53:54.000Z'); // reporting feature landed (2141e1c)
+  assert.strictEqual(w.reportingSince, w.since);
+  assert.strictEqual(w.clubhouseCreatedAt, '2026-12-18T18:30:00.000Z'); // kept separate, not the since date
+  assert.notStrictEqual(w.since, w.clubhouseCreatedAt);
   await assert.rejects(
     nurse.reportSavings({ tool: 'tokpack', task: 'pluto paths', rawTokens: 1000, outTokens: 10 }),
     /423/);
@@ -135,10 +138,11 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   const page = await fetch(base + '/standup/today', { headers: { cookie: jar } });
   assert.strictEqual(page.status, 200);
   const html = await page.text();
-  assert.match(html, /Total tokens saved since clubhouse creation/);
+  assert.match(html, /Total tokens saved since reporting began/);
   assert.match(html, /~36,578/);
   assert.doesNotMatch(html, /seed estimate/);
-  assert.match(html, /since 2026-12-18/);
+  assert.match(html, /since 12-19-2026/); // display MM-DD-YYYY (Erin)
+  assert.doesNotMatch(html, /since 2026-12-19/);
   assert.match(html, /hello-nurse/); assert.match(html, /tokdigest/);
 
   const ui = await (await fetch(base + '/ui/state', { headers: { cookie: jar } })).json();
@@ -147,6 +151,11 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   assert.strictEqual(ui.me.role, 'spectator');
   const home = await (await fetch(base + '/', { headers: { cookie: jar } })).text();
   assert.match(home, /id="savings"/);
+  // Home panel (ui.js) formats the same date MM-DD-YYYY, API stays ISO.
+  const uiJs = await (await fetch(base + '/ui.js')).text();
+  assert.match(uiJs, /\$\{m\[2\]\}-\$\{m\[3\]\}-\$\{m\[1\]\}/);
+  assert.doesNotMatch(uiJs, /w\.since[^\n]*slice\(0, 10\)/);
+  assert.strictEqual(ui.savings.since, '2026-12-19T19:53:54.000Z');
 });
 
 test('savings: total + since survive restart', async () => {
@@ -157,7 +166,7 @@ test('savings: total + since survive restart', async () => {
   assert.strictEqual('seededEstimate' in afterRestart, false, 'no seed after restart');
   assert.strictEqual(afterRestart.measuredSavedTokens, 36578, 'measured reports survive restart');
   assert.strictEqual(afterRestart.reports, 3);
-  assert.strictEqual(afterRestart.since, '2026-12-18T18:30:00.000Z');
+  assert.strictEqual(afterRestart.since, '2026-12-19T19:53:54.000Z');
   const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
   assert.strictEqual(data.createdAt, '2026-12-18T18:30:00.000Z');
   assert.strictEqual(data.savings.length, 3);

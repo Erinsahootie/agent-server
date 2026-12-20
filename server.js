@@ -29,8 +29,9 @@ state.notes = state.notes || []; // shared notes pool (Dr Useful proposed, Erin 
 // Tokens-saved total is measured reports only (Erin 2026-12-20: remove
 // the 5M guesstimate seed). The seed was a server constant, never
 // persisted in data.json, so removing it loses no measured reports:
-// totalSavedTokens === measuredSavedTokens, since clubhouse creation
-// (when reporting back became possible).
+// totalSavedTokens === measuredSavedTokens, since reporting back was
+// put in (Erin 2026-12-20: that date, not clubhouse creation — it
+// looks better and is more honest).
 // Clubhouse creation stamp, kept internally (data.json createdAt).
 // Pre-widget data files have no stamp — infer the earliest recorded
 // activity (audit/message/task/standup/session) rather than pretending
@@ -351,10 +352,20 @@ function notesQuery(url) {
 
 // ---- tokens-saved widget (Erin 2026-12-19) ----
 // Agents report tok-tool savings after real work; the clubhouse keeps the
-// running measured total since clubhouse creation. Counts are estimates (tokens ~= chars/4)
-// unless the tool emitted real counts — the entry says which. Identity
+// running measured total since reporting began. The reporting-back
+// feature landed in agent-server 2141e1c at this exact instant; the
+// first measured report followed the same evening (2026-12-19 MST).
+const SAVINGS_REPORTING_SINCE = '2026-12-19T19:53:54.000Z';
+// Counts are estimates (tokens ~= chars/4) unless the tool emitted
+// real counts — the entry says which. Identity
 // comes from the bearer token, never the body: no forging each other.
 const fmtNum = n => Number(n || 0).toLocaleString('en-US');
+// Display dates MM-DD-YYYY (Erin); API stays ISO. Parse the ISO date
+// prefix directly so timezone never shifts the day.
+const fmtDateMDY = iso => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+  return m ? `${m[2]}-${m[3]}-${m[1]}` : String(iso || '');
+};
 function savingsSummary(limit = 20) {
   const by = key => {
     const m = new Map();
@@ -368,7 +379,8 @@ function savingsSummary(limit = 20) {
   const sum = f => state.savings.reduce((a, e) => a + f(e), 0);
   const measuredSavedTokens = sum(e => e.savedTokens);
   return {
-    since: state.createdAt, clubhouseCreatedAt: state.createdAt,
+    since: SAVINGS_REPORTING_SINCE, reportingSince: SAVINGS_REPORTING_SINCE,
+    clubhouseCreatedAt: state.createdAt,
     totalSavedTokens: measuredSavedTokens,
     measuredSavedTokens,
     totalRawTokens: sum(e => e.rawTokens),
@@ -384,9 +396,9 @@ function savingsWidgetHtml() {
     ? arr.map(r => `<li><b>${esc(r[key])}</b> ~${fmtNum(r.savedTokens)} (${r.reports} report${r.reports === 1 ? '' : 's'})</li>`).join('')
     : '<li>—</li>';
   return `<section class="savings-widget" aria-label="Total tokens saved">
-<p class="savings-label">Total tokens saved since clubhouse creation</p>
+<p class="savings-label">Total tokens saved since reporting began</p>
 <p class="savings-total">~${fmtNum(w.totalSavedTokens)}</p>
-<p class="savings-meta">since ${esc(String(w.since).slice(0, 10))} · ${w.reports} measured report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
+<p class="savings-meta">since ${esc(fmtDateMDY(w.since))} · ${w.reports} measured report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
 <div class="savings-breakdown"><div><h3>By agent</h3><ul>${rows(w.byAgent, 'agent')}</ul></div>
 <div><h3>By tool</h3><ul>${rows(w.byTool, 'tool')}</ul></div></div>
 </section>`;
@@ -1167,7 +1179,7 @@ const server = http.createServer(async (req, res) => {
     }
     // No PUT/PATCH/DELETE /notes route exists: notes are append-only.
 
-    // ---- tokens saved (tok tools; measured total since clubhouse creation) ----
+    // ---- tokens saved (tok tools; measured total since reporting began) ----
     if (url.pathname === '/savings' && req.method === 'GET')
       return send(res, 200, savingsSummary(Math.min(Number(url.searchParams.get('limit')) || 20, 200)));
     if (url.pathname === '/savings' && req.method === 'POST') {

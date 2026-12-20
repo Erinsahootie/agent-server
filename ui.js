@@ -204,10 +204,15 @@ function renderSavings() {
   const w = state.savings || { totalSavedTokens: 0, reports: 0, byAgent: [], byTool: [] };
   const box = $('savings'); clear(box);
   const fmt = n => Number(n || 0).toLocaleString('en-US');
-  box.appendChild(el('p', 'savings-label', 'Total tokens saved since clubhouse creation'));
+  // Display MM-DD-YYYY (Erin); API stays ISO. Prefix parse = no TZ shift.
+  const fmtDate = iso => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
+    return m ? `${m[2]}-${m[3]}-${m[1]}` : String(iso || '');
+  };
+  box.appendChild(el('p', 'savings-label', 'Total tokens saved since reporting began'));
   box.appendChild(el('p', 'savings-total', '~' + fmt(w.totalSavedTokens)));
   box.appendChild(el('p', 'savings-meta',
-    `since ${String(w.since || '').slice(0, 10)} · ${w.reports} measured report${w.reports === 1 ? '' : 's'}` +
+    `since ${fmtDate(w.since)} · ${w.reports} measured report${w.reports === 1 ? '' : 's'}` +
     ` · raw ~${fmt(w.totalRawTokens)} → out ~${fmt(w.totalOutTokens)} tok est`));
   const breakdown = (title, rows, key) => {
     const wrap = el('div', 'savings-breakdown-col');

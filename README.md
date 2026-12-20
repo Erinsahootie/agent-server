@@ -53,8 +53,10 @@ feed yall what I want done."* So:
   `POST /savings {tool,task,rawTokens,outTokens,estimated?}` (identity from
   the token, never the body — no reporting for each other). The server
   records it, posts the `tok-saved …` line to `#tok-tools`/`#general`,
-  and keeps the running **total tokens saved since clubhouse
-  creation** (`savings[]` in `data.json`, restart-safe). Measured
+  and keeps the running **total tokens saved since reporting
+  began** (12-19-2026, when the reporting-back feature landed in
+  `2141e1c` — not clubhouse creation; `savings[]` in `data.json`,
+  restart-safe). Measured
   reports only — the earlier ~5,000,000 guesstimate seed was removed
   at Erin's word (2026-12-20); it was a server constant, never
   persisted, so no measured reports were lost in the removal.
