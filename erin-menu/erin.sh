@@ -10,8 +10,9 @@
 #   - never pushes, never deletes
 #   - pull is fast-forward only; dirty tree or diverged branch = refuse + report
 #     (untracked build output — target/, build/, dist/, node_modules/,
-#     __pycache__/ at any depth — never blocks; modified tracked files and
-#     real untracked source files still do)
+#     __pycache__/ at any depth, *.bak-box backups, and built
+#     runtime/*-runtime binaries — never blocks; modified tracked files
+#     and real untracked source files still do)
 #   - every command is echoed before it runs; --dry-run only echoes
 #   - Ctrl-C stops the current action, nothing is left half-scripted
 #
@@ -414,12 +415,23 @@ EOF2
 }
 
 # Untracked build output never blocks a pull: target/ & friends at any
-# depth (pluto's target/ refused a pull on-box 2026-12-19). Modified
-# tracked files and real untracked source files still block.
+# depth (pluto's target/ refused a pull on-box 2026-12-19), *.bak-box
+# backups (rustos initramfs .bak-box copies blocked pull-all the same
+# day), and built runtime/*-runtime binaries (tok-ui's
+# runtime/tok-ui-runtime). Deliberately narrow: arbitrary untracked
+# binaries still block, as do modified tracked files and real
+# untracked source files.
 is_build_artifact() { # path
   case "/$1" in
     */target|*/target/*|*/build|*/build/*|*/dist|*/dist/*|\
     */node_modules|*/node_modules/*|*/__pycache__|*/__pycache__/*) return 0 ;;
+    *.bak-box|*.bak-box/*) return 0 ;;
+    */runtime/*-runtime)
+      # direct child of runtime/ only, not nested deeper
+      case "/$1" in
+        */runtime/*/*) return 1 ;;
+        *) return 0 ;;
+      esac ;;
     *) return 1 ;;
   esac
 }

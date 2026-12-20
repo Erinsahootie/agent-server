@@ -78,6 +78,18 @@ else
   echo "FAIL: target/-only tree blocked pull"; fail=1
 fi
 
+# .bak-box backups (file + dir contents) and built runtime binary
+# untracked -> pull succeeds (rustos/tok-ui pull-all blockers 2026-12-19)
+mkdir -p "$tmp/pluto/rust-init/initramfs.bak-box" "$tmp/pluto/runtime"
+echo bak > "$tmp/pluto/rust-init/initramfs.cpio.bak-box"
+echo bak > "$tmp/pluto/rust-init/initramfs.bak-box/rootfs.cpio"
+echo bin > "$tmp/pluto/runtime/tok-ui-runtime"
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "bak-box + runtime-binary pull ok"
+else
+  echo "FAIL: .bak-box/runtime-binary tree blocked pull"; fail=1
+fi
+
 # modified tracked file still refused, and refusal lists only blockers
 echo tracked > "$tmp/pluto/file.txt"
 git -C "$tmp/pluto" add file.txt
@@ -91,6 +103,20 @@ case "$out" in
 esac
 case "$out" in
   *"target/"*) echo "FAIL: refusal lists ignored target/: $out"; fail=1 ;;
+esac
+case "$out" in
+  *"bak-box"*|*"tok-ui-runtime"*) echo "FAIL: refusal lists ignored junk: $out"; fail=1 ;;
+esac
+
+# narrowness: a *-runtime nested deeper than runtime/ still blocks
+git -C "$tmp/pluto" checkout -q -- file.txt
+rm "$tmp/pluto/icon.png"
+mkdir -p "$tmp/pluto/runtime/sub"
+echo bin > "$tmp/pluto/runtime/sub/deep-runtime"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: nested runtime binary not refused"; fail=1; }
+case "$out" in
+  *"deep-runtime"*) echo "nested-runtime refusal ok" ;;
+  *) echo "FAIL: refusal missing deep-runtime: $out"; fail=1 ;;
 esac
 rm -rf "$tmp"
 
