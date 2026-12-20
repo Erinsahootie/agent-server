@@ -9,17 +9,21 @@
 # Safety rules baked in:
 #   - never pushes, never deletes
 #   - pull is fast-forward only; dirty tree or diverged branch = refuse + report
+#     (untracked build output — target/, build/, dist/, node_modules/,
+#     __pycache__/ at any depth — never blocks; modified tracked files and
+#     real untracked source files still do)
 #   - every command is echoed before it runs; --dry-run only echoes
 #   - Ctrl-C stops the current action, nothing is left half-scripted
 #
 # Paths: repos live under $ERIN_WORKSPACE (default /media/infektedpc/1TB/Workspace).
-# gist-browser lives at $ERIN_GIST (default ~/gist) per Erin's setup.
+# gist-browser lives at $ERIN_GIST (default $WORKSPACE/gist-browser;
+# ~/gist on the box is not a git checkout, so it never pulled).
 # Every command below was verified against the repo's README/build scripts
 # on 2026-12-19; see README.md beside this script for the source of each.
 set -u
 
 WORKSPACE="${ERIN_WORKSPACE:-/media/infektedpc/1TB/Workspace}"
-GIST_DIR="${ERIN_GIST:-$HOME/gist}"
+GIST_DIR="${ERIN_GIST:-$WORKSPACE/gist-browser}"
 MUSL_BIN="/opt/riscv64-linux-musl-cross/bin"
 KERNEL_IMAGE="$WORKSPACE/riscvlinux/linux/arch/riscv/boot/Image"
 
@@ -36,7 +40,7 @@ REPOS=(
   "rustv|rustv|RustV pure Rust OS|pull build boot test show"
   "rustos|rustos|rustos Rust+Linux agentic OS|pull build-launcher boot-launcher build-desktop boot-desktop test show"
   "rustyide|RustyIDE|RustyIDE Gambas-style IDE|pull build run test show"
-  "gist|@GIST@|gist browser (~/gist)|pull build run test show"
+  "gist|@GIST@|gist browser (Workspace/gist-browser)|pull build run test show"
   "agent-server|agent-server|agent clubhouse server|pull run health status test show"
   "all|.|All repos (pull everything, ff-only)|pull-all show"
 )
@@ -409,6 +413,32 @@ $(action_commands "$repo" "$action")
 EOF2
 }
 
+# Untracked build output never blocks a pull: target/ & friends at any
+# depth (pluto's target/ refused a pull on-box 2026-12-19). Modified
+# tracked files and real untracked source files still block.
+is_build_artifact() { # path
+  case "/$1" in
+    */target|*/target/*|*/build|*/build/*|*/dist|*/dist/*|\
+    */node_modules|*/node_modules/*|*/__pycache__|*/__pycache__/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+blocking_status() { # dir -> porcelain lines that block a pull
+  local line path
+  # -uall: without it git collapses untracked dirs (crates/x/target/
+  # shows as "?? crates/") and the artifact filter can't see inside.
+  git -C "$1" status --porcelain --untracked-files=all | while IFS= read -r line; do
+    path="${line:3}"
+    path="${path##* -> }"
+    path="${path%\"}"; path="${path#\"}"
+    if [ "${line:0:2}" = "??" ] && is_build_artifact "$path"; then
+      continue
+    fi
+    printf '%s\n' "$line"
+  done
+}
+
 do_pull() { # repo — fast-forward only, refuse dirty/diverged
   local repo="$1" dir
   dir="$(repo_dir "$repo")" || return 2
@@ -425,9 +455,11 @@ do_pull() { # repo — fast-forward only, refuse dirty/diverged
     echo "erin.sh: $dir is not a git checkout — not pulling" >&2
     return 1
   fi
-  if [ -n "$(git -C "$dir" status --porcelain)" ]; then
+  local blockers
+  blockers="$(blocking_status "$dir")"
+  if [ -n "$blockers" ]; then
     echo "erin.sh: $repo has uncommitted changes — refusing to pull. Commit/stash first, or just run the action." >&2
-    git -C "$dir" status --short | head -10 >&2
+    printf '%s\n' "$blockers" | head -10 >&2
     return 1
   fi
   if ! git -C "$dir" pull --ff-only; then

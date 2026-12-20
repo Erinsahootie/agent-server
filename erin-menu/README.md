@@ -19,7 +19,8 @@ echo 'alias erin="$HOME/bin/erin.sh"' >> ~/.bashrc
 Open a fresh terminal, then just type `erin`.
 
 Repos are expected under `/media/infektedpc/1TB/Workspace/`
-(override with `ERIN_WORKSPACE`), gist at `~/gist` (override `ERIN_GIST`).
+(override with `ERIN_WORKSPACE`), gist at `Workspace/gist-browser`
+(override `ERIN_GIST`; `~/gist` on the box is not a git checkout).
 
 ## Use
 
@@ -126,5 +127,6 @@ the same change that verifies what it does. `erin all pull-all` is
 the safe sync-all equivalent (ff-only, dirty/diverged skipped +
 reported). tok-* checkouts weren't visible in the screenshot, so
 `pull` clones known remotes if the folder is missing. gist defaults
-to ~/gist (home screenshot confirms it); Workspace/gist-browser also
-exists — set ERIN_GIST if that becomes the live one.
+to Workspace/gist-browser (~/gist exists in home but is not a git
+checkout — pull-all 2026-12-19 reported it and never pulled; set
+ERIN_GIST to override).

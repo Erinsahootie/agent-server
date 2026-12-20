@@ -5,7 +5,7 @@
 set -u
 cd "$(dirname "$0")"
 export ERIN_WORKSPACE=/media/infektedpc/1TB/Workspace
-export ERIN_GIST="$HOME/gist"
+export ERIN_GIST="/media/infektedpc/1TB/Workspace/gist-browser"
 fail=0
 
 bash -n erin.sh || { echo "FAIL: syntax"; exit 1; }
@@ -23,6 +23,11 @@ for r in d['repos']:
         assert a['invoke'] == f"erin.sh {r['id']} {a['name']}"
 print(f"list ok: {len(ids)} repos, {sum(len(r['actions']) for r in d['repos'])} actions")
 EOF
+
+# gist default (no ERIN_GIST) is the Workspace checkout, not ~/gist
+# (~/gist on the box is not a git checkout and never pulled)
+env -u ERIN_GIST ./erin.sh --list | grep -q 'Workspace/gist-browser' \
+  || { echo "FAIL: gist default dir is not Workspace/gist-browser"; fail=1; }
 
 # every action dry-runs, echoes commands, exits 0
 python3 - <<'EOF' > /tmp/erin-actions.txt
@@ -56,17 +61,37 @@ echo "dry-run sweep done"
 ./erin.sh nope build --dry-run 2>/dev/null && { echo "FAIL: unknown repo accepted"; fail=1; }
 ./erin.sh pluto nope --dry-run 2>/dev/null && { echo "FAIL: unknown action accepted"; fail=1; }
 
-# pull refuses a dirty tree (temp workspace with a dirty git repo)
+# pull dirty-check: untracked build output never blocks, real changes do
 tmp="$(mktemp -d)"
-mkdir -p "$tmp/pluto"
-git -C "$tmp/pluto" init -q
+git init -q --bare "$tmp/remote.git"
+git clone -q "$tmp/remote.git" "$tmp/pluto" 2>/dev/null
 git -C "$tmp/pluto" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
-echo dirty > "$tmp/pluto/file.txt"
-if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>/dev/null; then
-  echo "FAIL: dirty pull not refused"; fail=1
+git -C "$tmp/pluto" push -q -u origin HEAD 2>/dev/null
+
+# only target/ untracked (root + nested) -> pull succeeds
+mkdir -p "$tmp/pluto/target/debug" "$tmp/pluto/crates/x/target"
+echo bin > "$tmp/pluto/target/debug/app"
+echo bin > "$tmp/pluto/crates/x/target/lib.rlib"
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "target-only pull ok"
 else
-  echo "dirty-pull refusal ok"
+  echo "FAIL: target/-only tree blocked pull"; fail=1
 fi
+
+# modified tracked file still refused, and refusal lists only blockers
+echo tracked > "$tmp/pluto/file.txt"
+git -C "$tmp/pluto" add file.txt
+git -C "$tmp/pluto" -c user.email=t@t -c user.name=t commit -q -m add
+echo changed >> "$tmp/pluto/file.txt"
+echo png > "$tmp/pluto/icon.png"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: dirty pull not refused"; fail=1; }
+case "$out" in
+  *"file.txt"*"icon.png"*) echo "dirty-pull refusal ok" ;;
+  *) echo "FAIL: refusal missing blockers: $out"; fail=1 ;;
+esac
+case "$out" in
+  *"target/"*) echo "FAIL: refusal lists ignored target/: $out"; fail=1 ;;
+esac
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "ALL TESTS PASSED" || echo "TESTS FAILED"
