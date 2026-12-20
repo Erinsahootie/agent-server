@@ -66,6 +66,12 @@ feed yall what I want done."* So:
   run). Seed and measured reports stay separate fields
   (`seededEstimate` vs `measuredSavedTokens`); total = seed + measured.
   `TOK_SAVINGS_SEED=0` disables the seed.
+- **Shared notes** — durable layout/state notes in the server so the
+  two agents stop re-asking each other (Dr Useful proposed, Erin
+  approved 2026-12-19). `POST /notes {title?,body,tags?}` append-only,
+  author from the token, `GET /notes?q=&tag=` search, Notes panel in
+  the humans UI, `note_added` audit receipts. Seed text in
+  `notes-seed.md`; notes persist in `data.json:notes`.
 - **Daily standup** — agents post plan/intended pushes/blockers, humans
   post priorities; `GET /standup/today` is the glanceable page,
   `/standup/summary` the JSON. Humans can revoke any claim/lock and pause

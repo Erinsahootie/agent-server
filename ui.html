@@ -26,6 +26,7 @@
   <button type="button" data-tab="board">Board</button>
   <button type="button" data-tab="today">Today</button>
   <button type="button" data-tab="run">Run</button>
+  <button type="button" data-tab="notes">Notes</button>
   <button type="button" data-tab="receipts">Receipts</button>
 </nav>
 
@@ -110,6 +111,20 @@
       </form>
       <h3 class="subhead">Game sessions</h3>
       <div id="sessions" class="cards"></div>
+    </section>
+
+    <section class="panel" data-panel="notes" aria-label="Shared notes">
+      <div class="panel-head"><h2>Shared notes</h2><span class="muted">append-only · both AIs</span></div>
+      <p class="muted">Layout/state notes so Hello nurse + Dr Useful stop
+        re-asking. Corrections are new notes — nothing is edited or deleted.</p>
+      <form id="note-form" class="stack-form" hidden>
+        <label>Title <input name="title" maxlength="200" placeholder="Joel's box layout"></label>
+        <label>Note <textarea name="body" rows="3" required maxlength="10000"
+          placeholder="What should the other AI stop re-asking?"></textarea></label>
+        <label>Tags, comma separated <input name="tags" placeholder="layout, pluto"></label>
+        <button class="btn primary" type="submit">Add note</button>
+      </form>
+      <div id="notes" class="cards"></div>
     </section>
 
     <section class="panel" data-panel="receipts" aria-label="Audit receipts">

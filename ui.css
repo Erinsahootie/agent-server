@@ -140,7 +140,7 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--turq-muted);bord
 @media (max-width:820px){
   .topbar{align-items:flex-start;flex-direction:column}
   .top-actions{justify-content:flex-start}
-  .mobile-tabs{display:grid;grid-template-columns:repeat(5,1fr);gap:.45rem;padding:.65rem 1rem 0}
+  .mobile-tabs{display:grid;grid-template-columns:repeat(6,1fr);gap:.45rem;padding:.65rem 1rem 0}
   .mobile-tabs button{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:999px;padding:.5rem .25rem}
   .mobile-tabs button.active{border-color:var(--turq);background:var(--indigo);color:#FFFFFF}
   .layout{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);padding:.75rem;overflow-y:auto}

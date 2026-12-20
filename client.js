@@ -42,5 +42,9 @@ class Client {
   // tok-tool savings: identity from token; server posts the room line too
   reportSavings(entry) { return this.req('POST', '/savings', entry); } // {tool,task,rawTokens,outTokens,estimated?,room?}
   savings(limit) { return this.req('GET', `/savings${limit ? '?limit=' + limit : ''}`); }
+  // shared notes pool: append-only, author from token
+  notes(q, tag) { const p = new URLSearchParams({ ...(q && {q}), ...(tag && {tag}) });
+    return this.req('GET', `/notes${p.size ? '?' + p : ''}`); }
+  addNote(note) { return this.req('POST', '/notes', note); } // {title?,body,tags?}
 }
 module.exports = { Client };

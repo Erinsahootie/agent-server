@@ -3,7 +3,7 @@
 // gated by humans. Node stdlib only — runs in sandbox and on Joel's box.
 // Config (humans edit via admin.js): config.json {adminTokenHash, agents:{id:{name,role,tokenHash}}}
 // State: data.json {gate:{paused}, rooms:{}, messages:[], sessions:{}, presence:{},
-//                   tasks:{}, locks:{}, standup:[], audit:[], savings:[], createdAt}
+//                   tasks:{}, locks:{}, standup:[], audit:[], savings:[], notes:[], createdAt}
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { GAMES, validateAction } = require('./games/adapters');
@@ -25,6 +25,7 @@ let state = loadJson(DATA_PATH, null) || { gate: { paused: true }, rooms: {}, me
 state.tasks = state.tasks || {}; state.locks = state.locks || {}; state.standup = state.standup || [];
 state.audit = state.audit || []; // append-only receipts; agents cannot edit it
 state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026-12-19)
+state.notes = state.notes || []; // shared notes pool (Dr Useful proposed, Erin approved 2026-12-19)
 // Widget total reads "since Tok has been created" (Erin 2026-12-19):
 // Tok was co-created by Erin + Muse on 2026-12-13 (MEMORY.md).
 const TOK_CREATED_AT = '2026-12-13T00:00:00.000Z';
@@ -288,6 +289,51 @@ function createTask(createdBy, b) {
   broadcast('task', { id: task.id, status: task.status, lane, title: task.title });
   return { task };
 }
+// ---- shared notes pool (Dr Useful proposed, Erin approved 2026-12-19) ----
+// Durable layout/state notes so agents stop re-asking each other. Append-only:
+// no edit/delete route for anyone; corrections are new notes. Author comes
+// from the token. Gate rule matches messages/savings: paused gate blocks
+// agents (423), humans exempt, spectators read-only.
+const NOTE_BODY_MAX = 10000; // same cap as room messages
+function noteTags(v) {
+  const raw = Array.isArray(v) ? v : (typeof v === 'string' ? v.split(',') : []);
+  const cleaned = raw.map(t => String(t).trim().toLowerCase()).filter(Boolean);
+  if (!cleaned.every(t => /^[a-z0-9][a-z0-9-_]*$/.test(t))) return null;
+  const tags = [...new Set(cleaned)];
+  return tags.length <= 10 && tags.every(t => t.length <= 40) ? tags : null;
+}
+function createNote(author, b) {
+  if (!b.body || typeof b.body !== 'string' || !b.body.trim())
+    return { error: 'body string required' };
+  if (b.body.length > NOTE_BODY_MAX)
+    return { error: `note too long (${NOTE_BODY_MAX} chars max)` };
+  const title = b.title == null ? null : String(b.title).trim();
+  if (title && title.length > 200) return { error: 'title too long (200 chars max)' };
+  const tags = noteTags(b.tags);
+  if (!tags) return { error: 'tags must be slugs (max 10, 40 chars each)' };
+  const note = { id: id('n'), title: title || null, body: b.body, tags,
+                 author, at: now() };
+  state.notes.push(note);
+  audit('note_added', author, { detail: note.title || note.body.slice(0, 80),
+                                noteId: note.id, tags });
+  state.presence[author] = now(); save();
+  broadcast('note', note);
+  return { note };
+}
+function notesQuery(url) {
+  const q = (url.searchParams.get('q') || '').trim().toLowerCase();
+  const tag = (url.searchParams.get('tag') || '').trim().toLowerCase();
+  let notes = state.notes;
+  if (tag) notes = notes.filter(n => (n.tags || []).includes(tag));
+  if (q) notes = notes.filter(n =>
+    [n.title || '', n.body, n.author, ...(n.tags || [])]
+      .join('\n').toLowerCase().includes(q));
+  const total = notes.length;
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit')) || 100, 1), 500);
+  return { notes: notes.slice(-limit).reverse(), total,
+           tags: [...new Set(state.notes.flatMap(n => n.tags || []))].sort() };
+}
+
 // ---- tokens-saved widget (Erin 2026-12-19) ----
 // Agents report tok-tool savings after real work; the clubhouse keeps the
 // running total since Tok has been created (2026-12-13). Counts are estimates (tokens ~= chars/4)
@@ -510,6 +556,7 @@ function uiState(me) {
       .map(x => ({ id: x.id, game: x.game, seed: x.seed, room: x.room, seats: x.seats,
                    status: x.status, actions: x.actions.length,
                    createdBy: x.createdBy, createdAt: x.createdAt, approvedAt: x.approvedAt || null })),
+    notes: state.notes.slice(-100).reverse(),
     presence: state.presence, lanes: LANES, priorities: PRIORITIES,
     savings: savingsSummary(),
   };
@@ -639,6 +686,10 @@ const server = http.createServer(async (req, res) => {
         broadcast('message', msg);
         return send(res, 201, msg);
       }
+      if (url.pathname === '/ui/notes') {
+        const r = createNote(me.id, b);
+        return r.error ? send(res, 400, r) : send(res, 201, r.note);
+      }
       if (url.pathname === '/ui/rooms') {
         const roomId = laneOf(b.id);
         if (!roomId) return send(res, 400, { error: 'room id slug required' });
@@ -756,6 +807,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     // Humans with the admin token can read receipts without an agent token.
+    if (req.method === 'GET' && isAdmin(req) && url.pathname === '/notes')
+      return send(res, 200, notesQuery(url));
     if (req.method === 'GET' && isAdmin(req) && url.pathname === '/savings')
       return send(res, 200, savingsSummary(Math.min(Number(url.searchParams.get('limit')) || 20, 200)));
     if (req.method === 'GET' && isAdmin(req) && (url.pathname === '/audit' || url.pathname === '/pushes')) {
@@ -1032,6 +1085,20 @@ const server = http.createServer(async (req, res) => {
       return res.end(auditHtml(auditQuery(url).entries));
     }
     // No POST/PUT/DELETE /audit route exists: agents cannot edit receipts.
+
+    // ---- shared notes pool (append-only; see createNote) ----
+    if (url.pathname === '/notes' && req.method === 'GET')
+      return send(res, 200, notesQuery(url));
+    if (url.pathname === '/notes' && req.method === 'POST') {
+      if (me.role === 'spectator') return send(res, 403, { error: 'spectators watch; agents and humans add notes' });
+      if (agentGate()) return send(res, 423, { error: 'server paused by humans — notes not currently allowed' });
+      const claimed = (await body(req));
+      if (claimed.author != null && String(claimed.author) !== me.id)
+        return send(res, 403, { error: `notes are recorded as the token holder (${me.id}) — cannot note for ${claimed.author}` });
+      const r = createNote(me.id, claimed);
+      return r.error ? send(res, 400, r) : send(res, 201, r.note);
+    }
+    // No PUT/PATCH/DELETE /notes route exists: notes are append-only.
 
     // ---- tokens saved (tok tools; widget total since Tok has been created) ----
     if (url.pathname === '/savings' && req.method === 'GET')

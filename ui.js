@@ -77,6 +77,7 @@ function render() {
   $('room-form').hidden = !me.canWrite;
   $('task-form').hidden = !me.canWrite;
   $('standup-form').hidden = !me.canWrite;
+  $('note-form').hidden = !me.canWrite;
   $('composer-note').textContent = me.canWrite
     ? (state.paused ? 'Gate paused for agents — humans can still talk + queue tasks.' : 'Posting as ' + me.name + '.')
     : 'Read-only: sign in with a human token to post.';
@@ -87,7 +88,7 @@ function render() {
     const o = document.createElement('option'); o.value = lane; lanes.appendChild(o);
   }
   renderRooms(); renderMessages(); renderTasks(); renderLocks();
-  renderSavings(); renderStandup(); renderSessions(); renderAudit();
+  renderSavings(); renderStandup(); renderSessions(); renderNotes(); renderAudit();
 }
 function renderRooms() {
   const box = $('rooms'); clear(box);
@@ -260,6 +261,23 @@ function renderSessions() {
     box.appendChild(card);
   }
 }
+function renderNotes() {
+  const box = $('notes'); clear(box);
+  const notes = state.notes || [];
+  if (!notes.length) box.appendChild(el('div', 'empty', 'No shared notes yet.'));
+  for (const n of notes.slice(0, 60)) {
+    const card = el('article', 'card');
+    const top = el('div', 'card-top');
+    top.appendChild(el('b', null, n.title || 'Note'));
+    top.appendChild(el('span', 'badge open', nameOf(n.author)));
+    card.appendChild(top);
+    card.appendChild(el('div', 'msg-body', n.body));
+    const bits = [when(n.at)];
+    if ((n.tags || []).length) bits.push(n.tags.map(t => '#' + t).join(' '));
+    card.appendChild(el('div', 'meta', bits.join(' · ')));
+    box.appendChild(card);
+  }
+}
 function renderAudit() {
   const box = $('audit'); clear(box);
   const entries = [...state.audit].reverse();
@@ -324,6 +342,18 @@ $('standup-form').addEventListener('submit', async ev => {
     await api('/ui/standup', { method: 'POST', body: { priorities } });
     ev.target.reset();
     toast('Priorities posted.');
+    await load(true);
+  } catch (e) { toast(e.message, true); }
+});
+$('note-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    await api('/ui/notes', { method: 'POST', body: {
+      title: f.get('title') || null, body: f.get('body'),
+      tags: String(f.get('tags') || '').split(',').map(x => x.trim()).filter(Boolean) } });
+    ev.target.reset();
+    toast('Note added to the shared pool.');
     await load(true);
   } catch (e) { toast(e.message, true); }
 });
@@ -418,7 +448,7 @@ load(false).then(() => {
     const es = new EventSource('/ui/events');
     es.onopen = () => { $('live').textContent = 'live · SSE'; };
     es.onerror = () => { $('live').textContent = 'polling'; };
-    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings', 'run'])
+    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings', 'run', 'note'])
       es.addEventListener(type, scheduleLoad);
   } catch { $('live').textContent = 'polling'; }
   setInterval(() => load(true).catch(() => {}), 15000);
