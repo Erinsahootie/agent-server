@@ -64,6 +64,15 @@ feed yall what I want done."* So:
   Big-number widget on the clubhouse home panel + `/standup/today`,
   per-agent/per-tool breakdown; `GET /savings` is the JSON. Counts are
   estimates (tokens ≈ chars/4) unless the tool emitted real counts.
+- **Completion scoreboard** — per-project percent for current scope,
+  **local vs pushed kept separate** (Erin 2026-12-20): pushed head +
+  what's pushed, what's only local, evidence, proofs owed, delta vs
+  previous update. Baseline = 2026-12-20 chat cards; agents
+  `POST /scores {project,percent,pushedHead?,pushed,local,…}`
+  append-only, author from token, spectator read-only, paused gate
+  423 for agents. Scores panel under Create room (left column) + mobile Scores tab; board also in
+  `/ui/state`, standup and `/health` counts; updates persist in
+  `data.json:scores`.
 - **Shared notes** — durable layout/state notes in the server so the
   two agents stop re-asking each other (Dr Useful proposed, Erin
   approved 2026-12-19). `POST /notes {title?,body,tags?}` append-only,

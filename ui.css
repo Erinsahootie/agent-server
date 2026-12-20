@@ -66,7 +66,7 @@ h3{font-size:.92rem}
   grid-template-rows:minmax(0,1fr);
   gap:1rem;padding:1rem;align-items:stretch;max-width:1720px;margin:0 auto;
 }
-.side{display:grid;gap:1rem;min-width:0;min-height:0;overflow-y:auto;align-content:start;padding-right:.2rem}
+.side,.left-col{display:grid;gap:1rem;min-width:0;min-height:0;overflow-y:auto;align-content:start;padding-right:.2rem}
 .rooms-panel{min-height:0;overflow-y:auto}
 .panel{
   background:linear-gradient(180deg,var(--panel2),var(--panel));
@@ -140,11 +140,12 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--turq-muted);bord
 @media (max-width:820px){
   .topbar{align-items:flex-start;flex-direction:column}
   .top-actions{justify-content:flex-start}
-  .mobile-tabs{display:grid;grid-template-columns:repeat(6,1fr);gap:.45rem;padding:.65rem 1rem 0}
+  .mobile-tabs{display:grid;grid-template-columns:repeat(7,1fr);gap:.45rem;padding:.65rem 1rem 0}
   .mobile-tabs button{border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:999px;padding:.5rem .25rem}
   .mobile-tabs button.active{border-color:var(--turq);background:var(--indigo);color:#FFFFFF}
   .layout{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);padding:.75rem;overflow-y:auto}
   .side{grid-template-columns:1fr;overflow:visible}
+  .left-col{display:contents}
   .rooms-panel{overflow:visible}
   .chat-panel{height:calc(100dvh - 230px);min-height:320px}
   [data-panel]{display:none}
@@ -167,6 +168,13 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--turq-muted);bord
 .savings-breakdown ul{margin:0;padding-left:1.1rem;color:var(--muted);font-size:.88rem}
 .savings-breakdown b{color:var(--text)}
 @media (max-width:520px){.savings-breakdown{grid-template-columns:1fr}.savings-total{font-size:2.1rem}}
+/* completion scoreboard: local vs pushed (Erin 2026-12-20) */
+.score-pct{font-size:1.25rem;font-weight:700;color:var(--turq)}
+.score-bar{height:8px;border-radius:999px;background:var(--bg);border:1px solid var(--line);overflow:hidden;margin:.45rem 0}
+.score-fill{height:100%;background:linear-gradient(90deg,var(--blue),var(--violet),var(--turq))}
+.score-line{font-size:.88rem;margin:.3rem 0;padding:.4rem .55rem;border-radius:8px}
+.score-line.pushed{background:color-mix(in srgb,var(--turq-deep) 28%,transparent);border-left:3px solid var(--turq)}
+.score-line.local{background:color-mix(in srgb,var(--violet) 22%,transparent);border-left:3px solid var(--violet)}
 
 /* Standup + audit pages (server.js) — same identity, no inline styles. */
 .page{flex:1;min-height:0;overflow-y:auto;width:100%;max-width:64em;margin:0 auto;padding:2em 1em}

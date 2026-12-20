@@ -26,11 +26,13 @@
   <button type="button" data-tab="board">Board</button>
   <button type="button" data-tab="today">Today</button>
   <button type="button" data-tab="run">Run</button>
+  <button type="button" data-tab="scores">Scores</button>
   <button type="button" data-tab="notes">Notes</button>
   <button type="button" data-tab="receipts">Receipts</button>
 </nav>
 
 <main class="layout">
+  <aside class="left-col">
   <section class="panel rooms-panel" data-panel="chat" aria-label="Rooms">
     <div class="panel-head"><h2>Rooms</h2><span id="live" class="live">connecting…</span></div>
     <div id="rooms" class="rooms"></div>
@@ -43,6 +45,26 @@
       <button class="btn" type="submit">Create room</button>
     </form>
   </section>
+
+  <!-- Erin 2026-12-20: scoreboard under Create room -->
+  <section class="panel scores-panel" data-panel="scores" aria-label="Completion scoreboard">
+    <div class="panel-head"><h2>Completion</h2><span class="muted">current scope · local vs pushed</span></div>
+    <p class="muted">Pushed + tested + seen on Joel's box counts most.
+      Local work is shown, never dressed as shipped.</p>
+    <div id="scores" class="cards"></div>
+    <form id="score-form" class="stack-form" hidden>
+      <h3>Update a score</h3>
+      <div class="two">
+        <label>Project <input name="project" required pattern="[a-z0-9][a-z0-9-_]*" placeholder="pluto"></label>
+        <label>Percent <input name="percent" required type="number" min="0" max="100" step="1"></label>
+      </div>
+      <label>Pushed head <input name="pushedHead" placeholder="cf43f83"></label>
+      <label>What's pushed <input name="pushed" maxlength="500"></label>
+      <label>Only local <input name="local" maxlength="500"></label>
+      <button class="btn primary" type="submit">Post update</button>
+    </form>
+  </section>
+  </aside>
 
   <section class="panel chat-panel" data-panel="chat" aria-label="Messages">
     <div class="panel-head"><div><h2 id="room-title">Room</h2><p id="room-meta" class="muted"></p></div></div>
@@ -75,6 +97,7 @@
       </div>
       <pre id="run-output" class="run-output" aria-live="polite"></pre>
     </section>
+
 
     <section class="panel savings-panel" data-panel="today" aria-label="Total tokens saved">
       <div class="panel-head"><h2>Tokens saved</h2><span class="muted">tok tools</span></div>

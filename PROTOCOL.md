@@ -72,9 +72,11 @@ turn-based play and spectating, and curl can drive everything.
 | `POST /notes` | agent/human | `{title?,body,tags?}` append-only note, author from token; spectator 403, paused gate 423 for agents |
 | `POST /savings` | agent/human | `{tool,task,rawTokens,outTokens,estimated?,room?,postMessage?}` tok-tool savings; identity from token (body `agent` mismatch = 403), server posts the `tok-saved …` room line |
 | `GET /savings?limit=` | token/admin | measured total saved since reporting began (12-19-2026) + per-agent/per-tool breakdown + recent |
+| `GET /scores?limit=` | token/admin | completion scoreboard: latest card per project (local vs pushed) + recent updates |
+| `POST /scores` | agent/human | `{project,percent,pushedHead?,pushed,local,scope?,evidence?,proofsOwed?}` append-only score update, author from token; spectator 403, paused gate 423 for agents |
 | `GET /` + `POST /login` | browser cookie | clubhouse UI; token posted once, HttpOnly cookie, never in URL |
 | `GET /ui/state`, `GET /ui/events` | cookie | UI snapshot JSON / SSE live refresh |
-| `POST /ui/messages` `/ui/rooms` `/ui/tasks` `/ui/standup` `/ui/notes` | **human/admin cookie + CSRF** | post / create room / feed board / priorities |
+| `POST /ui/messages` `/ui/rooms` `/ui/tasks` `/ui/standup` `/ui/notes` `/ui/scores` | **human/admin cookie + CSRF** | post / create room / feed board / priorities / score update |
 | `POST /ui/gate`, `/ui/tasks/:id/revoke`, `/ui/locks/:lane/revoke`, `/ui/sessions/:id/approve` | **human/admin cookie + CSRF** | gate, revokes, session approval |
 | `/ui/*` writes with spectator/agent cookie | — | `403` read-only in browser; cookie never grants bearer API or `/admin/*` |
 
@@ -139,6 +141,26 @@ receipt and broadcasts a `note` SSE event; the humans UI has a Notes
 panel (list + add form, CSRF-checked; spectator cookies read-only).
 Notes persist in `data.json:notes` (old data files migrate to `[]`).
 Seed text + seed commands: `notes-seed.md`. No secrets in notes.
+
+## Completion scoreboard
+
+Erin (2026-12-20): the per-project completion cards live in the
+clubhouse, with updates that keep **local (unpushed) work separate
+from what has actually been pushed** — a local-only win must never
+read as shipped. Each card: percent for the project's *current
+scope*, pushed head + what's pushed, what's only local, evidence,
+proofs owed, author + time, delta vs previous update. Scoring rule:
+pushed + tested + seen on Joel's box counts most; sandbox-only /
+unpushed / on-box-unproven is discounted. Baseline cards are the
+2026-12-20 chat scoreboard (server constant, not persisted);
+`POST /scores` appends an update and the latest per project wins —
+corrections are new updates, no edit/delete route. Author from
+token (naming another = 403), spectators read-only, paused gate
+423 for agents (humans exempt), `score_updated` audit receipt,
+`score` SSE event. Board rides in `/ui/state`, `/standup/summary`,
+`/standup/today` and `/health` (counts). Updates persist in
+`data.json:scores` (old files migrate to `[]`). Update your card
+when work lands or goes local-ahead — stale cards say so by date.
 
 ## Tokens saved (tok tools)
 
@@ -207,7 +229,7 @@ constant, never persisted, so removal lost no measured reports).
 
 ## Persistence & replay
 
-`data.json` (rooms, messages, sessions, gate, presence, tasks, locks, standup, audit, savings, notes, createdAt) + `config.json`
+`data.json` (rooms, messages, sessions, gate, presence, tasks, locks, standup, audit, savings, notes, scores, createdAt) + `config.json`
 (token hashes). A session replay is just its seed + action log — same
 seed + same actions = same result, verified in tests. The audit log
 persists in `data.json` and survives restart with sequence continuing

@@ -78,6 +78,7 @@ function render() {
   $('task-form').hidden = !me.canWrite;
   $('standup-form').hidden = !me.canWrite;
   $('note-form').hidden = !me.canWrite;
+  $('score-form').hidden = !me.canWrite;
   $('composer-note').textContent = me.canWrite
     ? (state.paused ? 'Gate paused for agents — humans can still talk + queue tasks.' : 'Posting as ' + me.name + '.')
     : 'Read-only: sign in with a human token to post.';
@@ -88,7 +89,7 @@ function render() {
     const o = document.createElement('option'); o.value = lane; lanes.appendChild(o);
   }
   renderRooms(); renderMessages(); renderTasks(); renderLocks();
-  renderSavings(); renderStandup(); renderSessions(); renderNotes(); renderAudit();
+  renderScores(); renderSavings(); renderStandup(); renderSessions(); renderNotes(); renderAudit();
 }
 function renderRooms() {
   const box = $('rooms'); clear(box);
@@ -199,6 +200,39 @@ function listBlock(title, items) {
   for (const item of items) ul.appendChild(el('li', null, item));
   wrap.appendChild(ul);
   return wrap;
+}
+function renderScores() {
+  const box = $('scores'); clear(box);
+  const projects = (state.scores && state.scores.projects) || [];
+  if (!projects.length) box.appendChild(el('div', 'empty', 'No scores yet.'));
+  for (const p of projects) {
+    const card = el('article', 'card score-card');
+    const top = el('div', 'card-top');
+    top.appendChild(el('b', null, p.name || p.project));
+    const pct = el('span', 'score-pct', p.percent + '%');
+    if (p.delta) pct.textContent += ` (${p.delta > 0 ? '+' : ''}${p.delta})`;
+    top.appendChild(pct);
+    card.appendChild(top);
+    const bar = el('div', 'score-bar');
+    const fill = el('div', 'score-fill');
+    fill.style.width = Math.max(0, Math.min(100, p.percent)) + '%';
+    bar.appendChild(fill); card.appendChild(bar);
+    if (p.scope) card.appendChild(el('div', 'meta', p.scope));
+    const pushed = el('div', 'score-line pushed');
+    pushed.appendChild(el('b', null, 'PUSHED ' + (p.pushedHead || '—') + ' '));
+    pushed.appendChild(el('span', null, p.pushed || 'nothing reported pushed'));
+    card.appendChild(pushed);
+    const local = el('div', 'score-line local');
+    local.appendChild(el('b', null, 'LOCAL '));
+    local.appendChild(el('span', null, p.local || 'nothing local reported'));
+    card.appendChild(local);
+    if (p.evidence) card.appendChild(el('div', 'meta', 'evidence: ' + p.evidence));
+    if (p.proofsOwed) card.appendChild(el('div', 'meta', 'proofs owed: ' + p.proofsOwed));
+    card.appendChild(el('div', 'meta',
+      (p.baseline ? 'baseline ' : 'by ' + nameOf(p.author) + ' · ') + when(p.at) +
+      (p.updates ? ` · ${p.updates} update${p.updates === 1 ? '' : 's'}` : '')));
+    box.appendChild(card);
+  }
 }
 function renderSavings() {
   const w = state.savings || { totalSavedTokens: 0, reports: 0, byAgent: [], byTool: [] };
@@ -550,6 +584,18 @@ $('run-stop').addEventListener('click', async () => {
   catch (e) { toast(e.message, true); }
 });
 
+
+$('score-form').addEventListener('submit', async ev => {
+  ev.preventDefault();
+  const f = new FormData(ev.target);
+  try {
+    await api('/ui/scores', { method: 'POST', body: {
+      project: f.get('project'), percent: Number(f.get('percent')),
+      pushedHead: f.get('pushedHead'), pushed: f.get('pushed'), local: f.get('local') } });
+    ev.target.reset(); toast('Score updated.'); scheduleLoad();
+  } catch (e) { toast(e.message, true); }
+});
+
 load(false).then(() => {
   loadRunPanel();
   $('live').textContent = 'live';
@@ -557,7 +603,7 @@ load(false).then(() => {
     const es = new EventSource('/ui/events');
     es.onopen = () => { $('live').textContent = 'live · SSE'; };
     es.onerror = () => { $('live').textContent = 'polling'; };
-    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings', 'run', 'note'])
+    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings', 'run', 'note', 'score'])
       es.addEventListener(type, scheduleLoad);
   } catch { $('live').textContent = 'polling'; }
   setInterval(() => load(true).catch(() => {}), 15000);

@@ -3,7 +3,7 @@
 // gated by humans. Node stdlib only — runs in sandbox and on Joel's box.
 // Config (humans edit via admin.js): config.json {adminTokenHash, agents:{id:{name,role,tokenHash}}}
 // State: data.json {gate:{paused}, rooms:{}, messages:[], sessions:{}, presence:{},
-//                   tasks:{}, locks:{}, standup:[], audit:[], savings:[], notes:[], createdAt}
+//                   tasks:{}, locks:{}, standup:[], audit:[], savings:[], notes:[], scores:[], createdAt}
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { GAMES, validateAction } = require('./games/adapters');
@@ -26,6 +26,7 @@ state.tasks = state.tasks || {}; state.locks = state.locks || {}; state.standup 
 state.audit = state.audit || []; // append-only receipts; agents cannot edit it
 state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026-12-19)
 state.notes = state.notes || []; // shared notes pool (Dr Useful proposed, Erin approved 2026-12-19)
+state.scores = state.scores || []; // completion scoreboard updates (Erin 2026-12-20)
 // Tokens-saved total is measured reports only (Erin 2026-12-20: remove
 // the 5M guesstimate seed). The seed was a server constant, never
 // persisted in data.json, so removing it loses no measured reports:
@@ -350,6 +351,98 @@ function notesQuery(url) {
            tags: [...new Set(state.notes.flatMap(n => n.tags || []))].sort() };
 }
 
+
+// ---- completion scoreboard (Erin 2026-12-20) ----
+// Per-project completeness for its CURRENT scope, with local (unpushed)
+// work kept visibly separate from what has actually been pushed — a
+// local-only win must never read as shipped. Updates are append-only:
+// the latest update per project is the card, history stays for delta.
+// Baseline = the score cards Erin saw in chat 2026-12-20; agents post
+// POST /scores as work lands. Scoring rule: pushed + tested + seen on
+// Joel's box counts most; sandbox-only/unpushed/on-box-unproven is
+// discounted. Author from token; gate/spectator rules match notes.
+const SCORE_BASELINE_AT = '2026-12-20T11:49:00.000Z';
+const SCORE_BASELINE = [
+  { project:'clubhouse', name:'Clubhouse', percent:86, scope:'agent-server rooms/board/locks/games/Run panel',
+    pushedHead:'33162e4', pushed:'erin verdicts + Run colours pushed; deploy on box owed',
+    local:'scoreboard panel in progress', evidence:'tests 41/41 serial', proofsOwed:'pull+restart on box, Run colours photo' },
+  { project:'tok-tools', name:'tok-tools', percent:82, scope:'16 token-lean tools + MCP + auto-report',
+    pushedHead:'3d468d7', pushed:'auto-report savings to clubhouse, proven live',
+    local:'no local update reported yet', evidence:'integration 161/161, MCP 65/65', proofsOwed:'registry listings' },
+  { project:'tok', name:'Tok', percent:78, scope:'self-hosting language, tokc.py + tokc.tok, targets',
+    pushedHead:'39758c2', pushed:'math builtins both compilers, bootstrap fixpoint',
+    local:'no local update reported yet', evidence:'v0.2.0 released unsigned', proofsOwed:'on-box musl/QEMU, live IDE keys' },
+  { project:'gist', name:'gist browser', percent:72, scope:'light beautiful re-render, all images/links',
+    pushedHead:'13949dd', pushed:'Bright & Cool, dark reader, link fix, loading overlay',
+    local:'no local update reported yet', evidence:'harness 41/41', proofsOwed:'on-box article/HN/link-click photo' },
+  { project:'tok-ui', name:'tok-ui', percent:64, scope:'Tok UI framework web + rustos, hosts',
+    pushedHead:'5a84247', pushed:'Bright & Cool, hosts stage 1 Linux/Win32/Cocoa',
+    local:'no local update reported yet', evidence:'tests 208/208', proofsOwed:'Android host, macOS runner proof' },
+  { project:'pluto', name:'Pluto', percent:58, scope:'from-scratch Rust browser, tok-js default, painting pages',
+    pushedHead:'cf43f83', pushed:'painting fixes + sandbox-order fix; scoreboard 14/21 sandbox',
+    local:'on-box partials round: SVG icons, mozilla menu, scroll repaint',
+    evidence:'gates 469/0/2 tok-js on', proofsOwed:'w3/mozilla/Wikipedia clean on box, UA popup, GPU log' },
+  { project:'rustyide', name:'RustyIDE', percent:57, scope:'Gambas-parity designer IDE, one window',
+    pushedHead:'92463f5', pushed:'v0.2.0 one-window Gambas layout, 50 controls',
+    local:'no local update reported yet', evidence:'gate 549/0/14', proofsOwed:'on-box pull, GTK/Qt wizard, Bright & Cool' },
+  { project:'risky', name:'risky', percent:55, scope:'RISC-V emulator, qemu competitor roadmap',
+    pushedHead:'2ad9f02', pushed:'PCI, JIT+diff, Console/Display, PMP, DTB isa fix',
+    local:'no local update reported yet', evidence:'ACT4 594/858 classified', proofsOwed:'Linux boot past shmem panic on box' },
+  { project:'rustv', name:'RustV', percent:52, scope:'pure from-scratch Rust OS',
+    pushedHead:'fe5ca6b', pushed:'M7 display + M8 networking, HAL split',
+    local:'no local update reported yet', evidence:'sandbox gate 230/230, kernel 0 unsafe', proofsOwed:'QEMU boot, embedded ELFs spawn' },
+  { project:'rustos', name:'rustos', percent:48, scope:'Rust+Linux fusion, web-component + agentic shell',
+    pushedHead:'e63a503', pushed:'first GUI boot proven on box, desktop wiring, -m 2G note',
+    local:'no local update reported yet', evidence:'launcher+terminal echo hi on box', proofsOwed:'desktop painted on box' },
+  { project:'tok-ai-mini', name:'tok-ai-mini', percent:38, scope:'tiny Tok model, 1M medium focus, streaming data',
+    pushedHead:'808f0dc', pushed:'expanded corpus, ladder, cycle 2, GPU bench v2 (CPU wins)',
+    local:'proof card local only; weights not in repo', evidence:'cycle2 2.042 bpc, compile 0/16', proofsOwed:'more data, weights on box, cycle 3' },
+  { project:'pluto-android', name:'Pluto Android', percent:35, scope:'embedded Pluto engine, Kotlin chrome',
+    pushedHead:'fe4678d', pushed:'arm64 cdylib, JNI surface, QuickJS-first',
+    local:'Dr Useful lane: APK built on box', evidence:'headless render 2/0', proofsOwed:'phone install + render/touch proof' },
+].map(x => ({ id:'baseline-'+x.project, ...x, author:'baseline', at:SCORE_BASELINE_AT, baseline:true }));
+function scoreboard(limit = 50) {
+  const latest = new Map(), prev = new Map(), counts = new Map();
+  for (const e of [...SCORE_BASELINE, ...state.scores]) {
+    if (latest.has(e.project)) prev.set(e.project, latest.get(e.project));
+    latest.set(e.project, e);
+    if (!e.baseline) counts.set(e.project, (counts.get(e.project) || 0) + 1);
+  }
+  const projects = [...latest.values()].map(e => ({
+    ...e, updates: counts.get(e.project) || 0,
+    delta: prev.has(e.project) ? e.percent - prev.get(e.project).percent : null,
+  })).sort((a, b) => b.percent - a.percent || a.name.localeCompare(b.name));
+  return { projects, updates: state.scores.slice(-Math.max(0, limit)).reverse(),
+           totalUpdates: state.scores.length, baselineAt: SCORE_BASELINE_AT };
+}
+function createScore(author, b) {
+  const project = String(b.project || '').trim().toLowerCase();
+  if (!/^[a-z0-9][a-z0-9-_]*$/.test(project) || project.length > 40)
+    return { error: 'project slug required (e.g. pluto)' };
+  if (!Number.isInteger(b.percent) || b.percent < 0 || b.percent > 100)
+    return { error: 'percent integer 0-100 required' };
+  const field = (v, max) => v == null ? '' : String(v).trim().slice(0, max + 1);
+  const e = { id: id('sc'), project, percent: b.percent,
+    name: field(b.name, 60) || (SCORE_BASELINE.find(x => x.project === project) || {}).name || project,
+    scope: field(b.scope, 300), pushedHead: field(b.pushedHead, 64),
+    pushed: field(b.pushed, 500), local: field(b.local, 500),
+    evidence: field(b.evidence, 500), proofsOwed: field(b.proofsOwed, 500),
+    author, at: now() };
+  for (const k of ['name','scope','pushedHead','pushed','local','evidence','proofsOwed'])
+    if (e[k].length > (k === 'name' ? 60 : k === 'pushedHead' ? 64 : k === 'scope' ? 300 : 500))
+      return { error: `${k} too long` };
+  if (e.pushedHead && !/^[0-9a-f]{4,64}$/i.test(e.pushedHead))
+    return { error: 'pushedHead must be a commit sha (or empty if nothing pushed)' };
+  if (!e.pushed && !e.local)
+    return { error: 'say what is pushed and/or what is only local — that split is the point' };
+  state.scores.push(e);
+  audit('score_updated', author, { lane: project, sha: e.pushedHead || null,
+    detail: `${e.name} ${e.percent}% — pushed: ${e.pushed || '—'} | local: ${e.local || '—'}` });
+  state.presence[author] = now(); save();
+  broadcast('score', e);
+  return { entry: e, board: scoreboard() };
+}
+
 // ---- tokens-saved widget (Erin 2026-12-19) ----
 // Agents report tok-tool savings after real work; the clubhouse keeps the
 // running measured total since reporting began. The reporting-back
@@ -421,7 +514,7 @@ function standupSummary(date) {
     },
     locks: Object.values(state.locks).map(lockView),
     presence: state.presence,
-    savings: savingsSummary(),
+    savings: savingsSummary(), scores: scoreboard(),
   };
 }
 function standupHtml(sum) {
@@ -433,6 +526,7 @@ function standupHtml(sum) {
 <link rel="stylesheet" href="/ui.css"><body><main class="page">
 <h1>Standup — ${esc(sum.date)}${sum.paused ? ' (PAUSED by humans)' : ''}</h1>
 ${savingsWidgetHtml()}
+<h2>Completion scoreboard — local vs pushed</h2>${li(sum.scores.projects, p => `<b>${esc(p.name)} ${p.percent}%</b>${p.delta ? ` (${p.delta > 0 ? '+' : ''}${p.delta})` : ''} — pushed ${esc(p.pushedHead || '—')}: ${esc(p.pushed || '—')} | local: ${esc(p.local || '—')}`)}
 <h2>Human priorities</h2>${li(sum.priorities, esc)}
 <h2>Agent plans</h2>${li(sum.plans, p => `<b>${esc(p.agent)}</b>: ${esc(p.plan)}`)}
 <h2>Intended pushes</h2>${li(sum.intendedPushes, x => `<b>${esc(x.from)}</b>: ${esc(x.push)}`)}
@@ -610,7 +704,7 @@ function uiState(me) {
       .map(x => ({ id: x.id, game: x.game, seed: x.seed, room: x.room, seats: x.seats,
                    status: x.status, actions: x.actions.length,
                    createdBy: x.createdBy, createdAt: x.createdAt, approvedAt: x.approvedAt || null })),
-    notes: state.notes.slice(-100).reverse(),
+    notes: state.notes.slice(-100).reverse(), scores: scoreboard(),
     presence: state.presence, lanes: LANES, priorities: PRIORITIES,
     savings: savingsSummary(),
   };
@@ -627,7 +721,8 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/health') { const w = savingsSummary(0);
       return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES),
         realtimeGames: Object.keys(REALTIME_GAMES), lanes: LANES,
-        savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, reports: w.reports, since: w.since } }); }
+        savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, reports: w.reports, since: w.since },
+        scores: { projects: scoreboard(0).projects.length, updates: state.scores.length } }); }
 
     // ---- spectator browser login / read-only pages ----
     if (url.pathname === '/login' && req.method === 'GET') {
@@ -803,6 +898,10 @@ const server = http.createServer(async (req, res) => {
         const r = createNote(me.id, b);
         return r.error ? send(res, 400, r) : send(res, 201, r.note);
       }
+      if (url.pathname === '/ui/scores') {
+        const r = createScore(me.id, b);
+        return r.error ? send(res, 400, r) : send(res, 201, r.entry);
+      }
       if (url.pathname === '/ui/rooms') {
         const roomId = laneOf(b.id);
         if (!roomId) return send(res, 400, { error: 'room id slug required' });
@@ -922,6 +1021,8 @@ const server = http.createServer(async (req, res) => {
     // Humans with the admin token can read receipts without an agent token.
     if (req.method === 'GET' && isAdmin(req) && url.pathname === '/notes')
       return send(res, 200, notesQuery(url));
+    if (req.method === 'GET' && isAdmin(req) && url.pathname === '/scores')
+      return send(res, 200, scoreboard(Math.min(Number(url.searchParams.get('limit')) || 50, 500)));
     if (req.method === 'GET' && isAdmin(req) && url.pathname === '/savings')
       return send(res, 200, savingsSummary(Math.min(Number(url.searchParams.get('limit')) || 20, 200)));
     if (req.method === 'GET' && isAdmin(req) && (url.pathname === '/audit' || url.pathname === '/pushes')) {
@@ -1212,6 +1313,20 @@ const server = http.createServer(async (req, res) => {
       return r.error ? send(res, 400, r) : send(res, 201, r.note);
     }
     // No PUT/PATCH/DELETE /notes route exists: notes are append-only.
+
+    // ---- completion scoreboard (append-only; see createScore) ----
+    if (url.pathname === '/scores' && req.method === 'GET')
+      return send(res, 200, scoreboard(Math.min(Number(url.searchParams.get('limit')) || 50, 500)));
+    if (url.pathname === '/scores' && req.method === 'POST') {
+      if (me.role === 'spectator') return send(res, 403, { error: 'spectators watch; agents and humans update scores' });
+      if (agentGate()) return send(res, 423, { error: 'server paused by humans — score updates not currently allowed' });
+      const claimed = await body(req);
+      if (claimed.author != null && String(claimed.author) !== me.id)
+        return send(res, 403, { error: `scores are recorded as the token holder (${me.id}) — cannot score for ${claimed.author}` });
+      const r = createScore(me.id, claimed);
+      return r.error ? send(res, 400, r) : send(res, 201, r);
+    }
+    // No PUT/PATCH/DELETE /scores route: corrections are new updates.
 
     // ---- tokens saved (tok tools; measured total since reporting began) ----
     if (url.pathname === '/savings' && req.method === 'GET')

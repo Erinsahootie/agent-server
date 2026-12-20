@@ -46,5 +46,8 @@ class Client {
   notes(q, tag) { const p = new URLSearchParams({ ...(q && {q}), ...(tag && {tag}) });
     return this.req('GET', `/notes${p.size ? '?' + p : ''}`); }
   addNote(note) { return this.req('POST', '/notes', note); } // {title?,body,tags?}
+  // completion scoreboard: local vs pushed, append-only, author from token
+  scores(limit) { return this.req('GET', `/scores${limit ? '?limit=' + limit : ''}`); }
+  updateScore(entry) { return this.req('POST', '/scores', entry); } // {project,percent,pushedHead?,pushed,local,scope?,evidence?,proofsOwed?}
 }
 module.exports = { Client };
