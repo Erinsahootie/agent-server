@@ -43,6 +43,9 @@ button.ghost{background:#1d1d38;border:1px solid #3a3f78}button:active{transform
 .crowd{height:12px;background:#22264a;border-radius:9px;overflow:hidden}.crowd i{display:block;height:100%;width:20%;background:linear-gradient(90deg,var(--blue),var(--violet),#ff4fd8,var(--turq));transition:width .25s}
 small{color:var(--mut);line-height:1.5;display:block}
 kbd{background:#26264a;border-radius:5px;padding:1px 6px}
+.vol{display:flex;align-items:center;gap:9px;margin-top:10px;font-size:12px;letter-spacing:.12em;color:var(--mut)}
+.vol input{flex:1;accent-color:var(--violet);height:22px;cursor:pointer}
+.vol span{min-width:38px;text-align:right;color:var(--paper)}
 </style></head><body>
 <header><div><h1>ALMOST<span class="bang">!</span></h1><div class="sub">The Nearly-There Arena — Hootie vs Dr Useful. Carry the Sigil home. The gate has other ideas. First to bank <b>3</b> takes the round; first to <b>2 rounds</b> takes the crown.</div></div>
 <div class="winbtns"><span class="min"></span><span class="max"></span><span class="close"></span></div></header>
@@ -58,6 +61,7 @@ kbd{background:#26264a;border-radius:5px;padding:1px 6px}
 </section>
 <aside>
 <div class="panel"><h2>SPECTATE</h2><div class="row"><button id="start">▶ START MATCH</button><button class="ghost" id="sound">🔊 SOUND ON</button></div>
+<div class="vol"><label for="volume">VOLUME</label><input id="volume" type="range" min="0" max="100" step="1" value="85" aria-label="Volume"><span id="volpct">85%</span></div>
 <div class="row" style="margin-top:8px"><button class="ghost" data-speed="0.5">0.5×</button><button class="ghost" data-speed="1">1×</button><button class="ghost" data-speed="2">2×</button><button class="ghost" id="reseed">↻ NEW ARENA</button></div>
 <small style="margin-top:9px">Demo bots play instantly. Real agents can drive either orb over HTTP (see README) — a bot covers any orb nobody is steering.</small></div>
 <div class="panel"><h2>CROWD</h2><div class="crowd"><i id="crowd"></i></div>
@@ -201,29 +205,55 @@ const $=id=>document.getElementById(id);
 let sim=new AlmostSim(1219),running=false,speed=1,last=performance.now(),shake=0,crowdHeat=.2;
 const NAMES=['HOOTIE','DR USEFUL'],remoteMoves=[null,null],remoteAt=[0,0];
 /* ---- WebAudio synth: no audio files, everything is oscillators ---- */
-let AC=null,soundOn=true,musicTimer=null,noteI=0;
-function audio(){if(!AC){AC=new(window.AudioContext||window.webkitAudioContext)()}if(AC.state==='suspended')AC.resume();return AC}
-function tone(f,d=.16,type='sine',g=.12,slide=0){if(!soundOn)return;try{const ac=audio(),o=ac.createOscillator(),v=ac.createGain();
- o.type=type;o.frequency.setValueAtTime(f,ac.currentTime);
- if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),ac.currentTime+d);
- v.gain.setValueAtTime(g,ac.currentTime);v.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);
- o.connect(v).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
-function noise(d=.2,g=.1){if(!soundOn)return;try{const ac=audio(),b=ac.createBuffer(1,ac.sampleRate*d,ac.sampleRate),ch=b.getChannelData(0);
+let AC=null,master=null,sfxBus=null,musicBus=null,soundOn=true,musicTimer=null,noteI=0,volume=.85;
+try{const saved=parseFloat(localStorage.getItem('almostVolume'));
+ if(isFinite(saved))volume=Math.min(1,Math.max(0,saved))}catch(e){}
+/* Master chain: voices -> sfx/music buses -> master (slider) -> compressor
+   -> destination. First draft sent tiny gains (music .028) straight out,
+   hence barely audible; voices are now normalized and the compressor
+   catches pile-ups (fanfare + bump + cheer) instead of clipping. */
+function audio(){if(!AC){AC=new(window.AudioContext||window.webkitAudioContext)();
+  master=AC.createGain();master.gain.value=Math.pow(volume,1.25);
+  sfxBus=AC.createGain();sfxBus.gain.value=1;
+  musicBus=AC.createGain();musicBus.gain.value=.5; // music sits under SFX
+  sfxBus.connect(master);musicBus.connect(master);
+  try{const comp=AC.createDynamicsCompressor();
+   comp.threshold.value=-16;comp.knee.value=24;comp.ratio.value=8;
+   comp.attack.value=.003;comp.release.value=.24;
+   master.connect(comp);comp.connect(AC.destination)}
+  catch(e){master.connect(AC.destination)}} // Pluto-partial fallback
+ if(AC.state==='suspended')AC.resume();return AC}
+function applyVolume(v){volume=Math.min(1,Math.max(0,+v||0));
+ $('volume').value=Math.round(volume*100);$('volpct').textContent=Math.round(volume*100)+'%';
+ try{localStorage.setItem('almostVolume',String(volume))}catch(e){}
+ if(volume>0&&!soundOn){soundOn=true;$('sound').textContent='🔊 SOUND ON'}
+ if(master)master.gain.setTargetAtTime(Math.pow(volume,1.25),AC.currentTime,.02)}
+function tone(f,d=.16,type='sine',g=.4,slide=0,bus){if(!soundOn||volume<=0)return;
+ try{const ac=audio(),o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;
+ o.type=type;o.frequency.setValueAtTime(f,t);
+ if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),t+d);
+ v.gain.setValueAtTime(.0001,t);v.gain.exponentialRampToValueAtTime(g,t+.008);
+ v.gain.exponentialRampToValueAtTime(.0001,t+d);
+ o.connect(v).connect(bus||sfxBus);o.start();o.stop(t+d+.02)}catch(e){}}
+function noise(d=.2,g=.35){if(!soundOn||volume<=0)return;
+ try{const ac=audio(),b=ac.createBuffer(1,ac.sampleRate*d,ac.sampleRate),ch=b.getChannelData(0);
  for(let i=0;i<ch.length;i++)ch[i]=(Math.random()*2-1)*(1-i/ch.length);
- const s=ac.createBufferSource(),v=ac.createGain();s.buffer=b;v.gain.value=g;s.connect(v).connect(ac.destination);s.start()}catch(e){}}
-const SFX={pickup:()=>{tone(660,.12,'triangle',.14);setTimeout(()=>tone(990,.16,'triangle',.14),70)},
- decoy:()=>{noise(.3,.16);tone(220,.35,'square',.07,-140)},
- bump:()=>{tone(120,.18,'sine',.22,-60);noise(.08,.08)},
- nearly:()=>{tone(500,.55,'sawtooth',.06,900);setTimeout(()=>tone(180,.4,'square',.08,-90),420)},
- sabotage:()=>{tone(1400,.3,'square',.05,-1100)},
- bank:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.22,'triangle',.15),i*85))},
- round:()=>{[392,523,659].forEach((f,i)=>setTimeout(()=>tone(f,.3,'triangle',.15),i*120))},
- match:()=>{[523,659,784,1046,784,1046,1318].forEach((f,i)=>setTimeout(()=>tone(f,.42,'triangle',.17),i*150));noise(.8,.05)},
- chaos:()=>tone(880,.3,'sawtooth',.05,-520),near:()=>tone(740,.2,'sine',.05,240),
- cheer:()=>noise(.35,.05)};
+ const s=ac.createBufferSource(),v=ac.createGain(),t=ac.currentTime;s.buffer=b;
+ v.gain.setValueAtTime(g,t);v.gain.exponentialRampToValueAtTime(.0001,t+d);
+ s.connect(v).connect(sfxBus);s.start()}catch(e){}}
+const SFX={pickup:()=>{tone(660,.12,'triangle',.45);setTimeout(()=>tone(990,.16,'triangle',.45),70)},
+ decoy:()=>{noise(.3,.5);tone(220,.35,'square',.22,-140)},
+ bump:()=>{tone(120,.18,'sine',.65,-60);noise(.08,.25)},
+ nearly:()=>{tone(500,.55,'sawtooth',.2,900);setTimeout(()=>tone(180,.4,'square',.25,-90),420)},
+ sabotage:()=>{tone(1400,.3,'square',.18,-1100)},
+ bank:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.22,'triangle',.45),i*85))},
+ round:()=>{[392,523,659].forEach((f,i)=>setTimeout(()=>tone(f,.3,'triangle',.45),i*120))},
+ match:()=>{[523,659,784,1046,784,1046,1318].forEach((f,i)=>setTimeout(()=>tone(f,.42,'triangle',.5),i*150));noise(.8,.18)},
+ chaos:()=>tone(880,.3,'sawtooth',.18,-520),near:()=>tone(740,.2,'sine',.16,240),
+ cheer:()=>noise(.35,.2)};
 function music(){clearInterval(musicTimer);const scale=[220,261.6,329.6,392,493.9,587.3];
- musicTimer=setInterval(()=>{if(running&&soundOn){tone(scale[noteI%scale.length]*(noteI%12>8?2:1),.28,'triangle',.028);
-  if(noteI%4===0)tone(110,.4,'sine',.05);noteI++}},265)}
+ musicTimer=setInterval(()=>{if(running&&soundOn){tone(scale[noteI%scale.length]*(noteI%12>8?2:1),.28,'triangle',.3,0,musicBus);
+  if(noteI%4===0)tone(110,.4,'sine',.45,0,musicBus);noteI++}},265)}
 /* ---- commentary ---- */
 const feed=$('feed');
 function say(text,cls=''){const d=document.createElement('div');d.className=cls;d.textContent=text;feed.prepend(d);
@@ -368,7 +398,12 @@ $('start').onclick=()=>{audio();music();
  if(sim.over)sim=new AlmostSim((Math.random()*1e9)|0);
  running=!running;$('start').textContent=running?'⏸ PAUSE':'▶ START MATCH';
  if(running)say('And they are OFF. Two AIs, one Sigil, zero dignity guaranteed.')};
-$('sound').onclick=e=>{soundOn=!soundOn;e.target.textContent=soundOn?'🔊 SOUND ON':'🔇 SOUND OFF';if(soundOn)audio()};
+$('sound').onclick=e=>{soundOn=!soundOn;e.target.textContent=soundOn?'🔊 SOUND ON':'🔇 SOUND OFF';
+ if(soundOn){if(volume<=0)applyVolume(.85);audio();tone(660,.14,'triangle',.4)}};
+applyVolume(volume);
+$('volume').addEventListener('input',e=>applyVolume(e.target.value/100));
+$('volume').addEventListener('change',()=>{audio();tone(660,.16,'triangle',.45);
+ setTimeout(()=>tone(990,.18,'triangle',.45),90)}); // preview blip at new level
 document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>speed=+b.dataset.speed);
 $('reseed').onclick=()=>{sim=new AlmostSim((Math.random()*1e9)|0);say('New arena rolled. The gate is already plotting.');banner('NEW ARENA','#40E0D0')};
 [0,1].forEach(i=>$('cheer'+i).onclick=()=>{sim.players[i].cheer=Math.min(10,sim.players[i].cheer+3);
