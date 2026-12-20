@@ -187,6 +187,11 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--turq-muted);bord
 .run-opts{display:flex;gap:1rem;flex-wrap:wrap;color:var(--muted);font-size:.86rem;margin-bottom:.6rem}
 .run-opts input{width:auto}
 .run-status-row{display:flex;justify-content:space-between;align-items:center;gap:.6rem;margin-bottom:.5rem}
-.run-output{background:var(--bg);border:1px solid var(--line);border-radius:11px;
+.run-output{background:#0b0d18;color:#e6e6f0;border:1px solid var(--line);border-radius:11px;
   padding:.65rem .75rem;max-height:420px;overflow:auto;white-space:pre-wrap;
-  overflow-wrap:anywhere;font-size:.84rem;min-height:3.2rem;margin:0}
+  overflow-wrap:anywhere;font-size:.84rem;min-height:3.2rem;margin:0;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.45}
+.run-status{font-weight:700;border-radius:8px;padding:.3rem .6rem}
+.run-status.running{color:#7dd3fc;background:rgba(3,57,248,.18)}
+.run-status.success{color:#4ade80;background:rgba(70,167,88,.18);font-size:1.02rem}
+.run-status.failed{color:#f87171;background:rgba(229,72,77,.18);font-size:1.02rem}

@@ -378,7 +378,106 @@ document.querySelector('[data-tab="chat"]').click();
 
 
 // ---- Run panel (erin-menu): allowlisted repo/action on the box ----
-let runRepos = [], runOffset = 0, runPoll = null, runCanRun = false;
+/* ansi-renderer:start */
+// Terminal colours in the Run panel (Erin 2026-12-20: "same syntax
+// highlighting I get in my terminal"). Parses ANSI SGR colour/style
+// codes into segments; rendering uses createElement + textContent
+// only — output can never inject markup. Other escape sequences
+// (cursor moves, OSC titles/links) are stripped, \r overwrites the
+// current line like a terminal progress bar.
+const ANSI_PALETTE = ['#1c1e26','#e5484d','#46a758','#f5d90a','#3e63dd','#8e4ec6','#12a594','#e6e6f0',
+  '#6e7b8b','#ff6369','#53c273','#ffe629','#6a8cff','#b18cff','#2dd4bf','#ffffff'];
+function ansi256(n) {
+  if (n < 16) return ANSI_PALETTE[n];
+  if (n >= 232) { const v = 8 + (n - 232) * 10; return `rgb(${v},${v},${v})`; }
+  n -= 16;
+  const c = v => v === 0 ? 0 : 55 + v * 40;
+  return `rgb(${c(Math.floor(n / 36))},${c(Math.floor(n / 6) % 6)},${c(n % 6)})`;
+}
+function ansiToSegments(text) {
+  const lines = [[]];
+  let style = {};
+  const push = t => {
+    if (!t) return;
+    const line = lines[lines.length - 1];
+    const key = JSON.stringify(style);
+    const last = line[line.length - 1];
+    if (last && last.key === key) last.text += t;
+    else line.push({ text: t, style: { ...style }, key });
+  };
+  const pushText = t => {
+    for (const part of t.split(/(\r\n|\r|\n)/)) {
+      if (part === '\n' || part === '\r\n') lines.push([]);
+      else if (part === '\r') lines[lines.length - 1] = [];
+      else push(part);
+    }
+  };
+  const applySgr = params => {
+    const codes = params === '' ? [0] : params.split(';').map(x => parseInt(x, 10) || 0);
+    for (let i = 0; i < codes.length; i++) {
+      const c = codes[i];
+      if (c === 0) style = {};
+      else if (c === 1) style.bold = true;
+      else if (c === 2) style.dim = true;
+      else if (c === 3) style.italic = true;
+      else if (c === 4) style.underline = true;
+      else if (c === 22) { delete style.bold; delete style.dim; }
+      else if (c === 23) delete style.italic;
+      else if (c === 24) delete style.underline;
+      else if (c >= 30 && c <= 37) style.fg = ANSI_PALETTE[c - 30];
+      else if (c >= 90 && c <= 97) style.fg = ANSI_PALETTE[c - 90 + 8];
+      else if (c === 39) delete style.fg;
+      else if (c >= 40 && c <= 47) style.bg = ANSI_PALETTE[c - 40];
+      else if (c >= 100 && c <= 107) style.bg = ANSI_PALETTE[c - 100 + 8];
+      else if (c === 49) delete style.bg;
+      else if ((c === 38 || c === 48) && codes[i + 1] === 5 && codes[i + 2] != null) {
+        style[c === 38 ? 'fg' : 'bg'] = ansi256(codes[i + 2]); i += 2;
+      } else if ((c === 38 || c === 48) && codes[i + 1] === 2 && codes[i + 4] != null) {
+        style[c === 38 ? 'fg' : 'bg'] =
+          `rgb(${codes[i+2]},${codes[i+3]},${codes[i+4]})`; i += 4;
+      }
+    }
+  };
+  const re = /\x1b\[([0-9;?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) {
+    pushText(text.slice(last, m.index));
+    if (m[2] === 'm') applySgr(m[1]);
+    last = re.lastIndex;
+  }
+  pushText(text.slice(last));
+  const out = [];
+  lines.forEach((line, i) => {
+    if (i) out.push({ text: '\n', style: {}, key: '{}' });
+    out.push(...line);
+  });
+  return out;
+}
+function renderAnsi(el, text) {
+  clear(el);
+  for (const seg of ansiToSegments(text)) {
+    if (!seg.text) continue;
+    if (!Object.keys(seg.style).length) { el.append(document.createTextNode(seg.text)); continue; }
+    const span = document.createElement('span');
+    span.textContent = seg.text;
+    if (seg.style.fg) span.style.color = seg.style.fg;
+    if (seg.style.bg) span.style.backgroundColor = seg.style.bg;
+    if (seg.style.bold) span.style.fontWeight = '700';
+    if (seg.style.dim) span.style.opacity = '.65';
+    if (seg.style.italic) span.style.fontStyle = 'italic';
+    if (seg.style.underline) span.style.textDecoration = 'underline';
+    el.append(span);
+  }
+}
+/* ansi-renderer:end */
+function fmtElapsedMs(ms) {
+  const t = Math.max(0, Math.round(ms / 1000));
+  return t < 60 ? `${t}s`
+    : t < 3600 ? `${Math.floor(t / 60)}m${String(t % 60).padStart(2, '0')}s`
+    : `${Math.floor(t / 3600)}h${String(Math.floor(t % 3600 / 60)).padStart(2, '0')}m${String(t % 60).padStart(2, '0')}s`;
+}
+
+let runRepos = [], runOffset = 0, runPoll = null, runCanRun = false, runRaw = '';
 async function loadRunPanel() {
   try {
     const data = await api('/ui/run/list');
@@ -390,7 +489,7 @@ async function loadRunPanel() {
     const saved = localStorage.getItem('clubhouse-run-repo');
     if (saved && runRepos.some(r => r.id === saved)) sel.value = saved;
     renderRunActions();
-    if (data.run) { runOffset = 0; $('run-output').textContent = ''; pollRun(); }
+    if (data.run) { runOffset = 0; runRaw = ''; renderAnsi($('run-output'), ''); pollRun(); }
   } catch (e) { $('run-status').textContent = e.message; }
 }
 function renderRunActions() {
@@ -409,7 +508,7 @@ async function startRun(repo, action) {
   try {
     await api('/ui/run', { method: 'POST', body: { repo, action,
       pull: $('run-pull').checked, dryRun: $('run-dry').checked } });
-    runOffset = 0; $('run-output').textContent = '';
+    runOffset = 0; runRaw = ''; renderAnsi($('run-output'), '');
     toast(`Running ${repo} ${action} on the box…`);
     pollRun();
   } catch (e) { toast(e.message, true); }
@@ -420,14 +519,24 @@ async function pollRun() {
     const d = await api(`/ui/run/status?since=${runOffset}`);
     if (d.output) {
       const out = $('run-output');
-      out.textContent += d.output; out.scrollTop = out.scrollHeight;
+      runRaw = d.truncated ? d.output : runRaw + d.output;
+      renderAnsi(out, runRaw);
+      out.scrollTop = out.scrollHeight;
     }
     runOffset = d.offset;
     const r = d.run;
     $('run-stop').hidden = !(r && r.status === 'running' && runCanRun);
-    $('run-status').textContent = !r ? 'nothing running'
-      : r.status === 'running' ? `running: ${r.repo} ${r.action} (by ${r.by})`
-      : `${r.repo} ${r.action}: ${r.status}${r.exitCode != null ? ` (exit ${r.exitCode})` : ''}`;
+    const statusEl = $('run-status');
+    if (!r) { statusEl.textContent = 'nothing running'; statusEl.className = 'muted'; }
+    else if (r.status === 'running') {
+      // Ticking elapsed: building vs hung is never a guess.
+      statusEl.textContent = `⏳ RUNNING: ${r.repo} ${r.action} — ${fmtElapsedMs(Date.now() - Date.parse(r.startedAt))} elapsed (by ${r.by})`;
+      statusEl.className = 'run-status running';
+    } else {
+      const ok = r.status === 'done';
+      statusEl.textContent = `${ok ? '✅' : '❌'} ${r.verdict || (ok ? 'COMPLETED SUCCESS!!!' : 'COMPLETELY FAILED!!!')} — ${r.repo} ${r.action} (exit ${r.exitCode == null ? '?' : r.exitCode}, ${fmtElapsedMs(r.elapsedMs || 0)})`;
+      statusEl.className = 'run-status ' + (ok ? 'success' : 'failed');
+    }
     if (r && r.status === 'running') runPoll = setTimeout(pollRun, 1000);
     else if (r) scheduleLoad(); // refresh audit receipts
   } catch (e) { $('run-status').textContent = e.message; }

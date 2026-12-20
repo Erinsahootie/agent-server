@@ -146,6 +146,13 @@ stops agents; humans exempt, same as gate toggle). GUI actions open
 their window on the box screen (`DISPLAY`/`WAYLAND_DISPLAY` passed
 through). Endpoints: `GET /ui/run/list`, `POST /ui/run`,
 `GET /ui/run/status?since=N`, `POST /ui/run/stop`.
+Erin 2026-12-20: the panel shows terminal colours (ANSI SGR rendered
+via text nodes only, never innerHTML; server forces colour env for
+erin.sh/cargo/git), a ticking `⏳ RUNNING … elapsed` status, and the
+output's last line is always `✅ COMPLETED SUCCESS!!!` or
+`❌ COMPLETELY FAILED!!!` with exit code + elapsed — erin.sh prints
+it, the server appends it for stop/timeout/spawn-failure. Run view
+carries `verdict` + `elapsedMs`.
 
 ## Honest limits
 

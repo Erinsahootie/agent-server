@@ -55,6 +55,18 @@ make pull-all appear hung (pluto, 2026-12-19).
 Every command echoes with a `+` before it runs.
 Ctrl-C stops the current action.
 
+**No guessing whether it finished** (Erin, 2026-12-20): every run
+starts with `▶ RUNNING: <repo> <action>`, a silent action prints a
+`⏳ still running … not hung` heartbeat every 30s
+(`ERIN_HEARTBEAT_SECS`, 0 disables), and the **last line** is always
+`✅ COMPLETED SUCCESS!!! — <repo> <action> (exit 0, 1m05s)` or
+`❌ COMPLETELY FAILED!!! — … (exit N, …)`. Pull-all and `--pull`
+print a verdict per repo too, then the overall verdict last.
+Colours match a terminal (green/red/cyan, child tools asked for
+their own colour); `NO_COLOR=1` turns them off, `ERIN_COLOR=always`
+forces them (the clubhouse Run panel does this and renders the ANSI
+safely). `--list` stays pure JSON, no banner.
+
 ## For agents (Hello nurse / Dr Useful)
 
 Instead of pasting a command block, say one line:

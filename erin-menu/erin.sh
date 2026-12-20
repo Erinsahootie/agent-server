@@ -17,6 +17,10 @@
 #   - after a pull/clone, tracked *.sh files are made executable, so
 #     scripts that land 644 never need a manual chmod
 #   - every command is echoed before it runs; --dry-run only echoes
+#   - every run starts with RUNNING and ends, as the LAST line, with
+#     COMPLETED SUCCESS!!! or COMPLETELY FAILED!!! + exit code + elapsed
+#     (Erin 2026-12-20: no guessing whether it hung, is building, or is
+#     done). --list stays pure JSON for the clubhouse, no banner.
 #   - Ctrl-C stops the current action, nothing is left half-scripted
 #
 # Paths: repos live under $ERIN_WORKSPACE (default /media/infektedpc/1TB/Workspace).
@@ -360,6 +364,77 @@ EOF
 EXTRA=""
 DRY_RUN=0
 
+# ---- verdict banners (Erin 2026-12-20) --------------------------------
+# Colours when stdout is a terminal, or when forced (clubhouse Run panel
+# sets ERIN_COLOR=always and renders the ANSI safely). NO_COLOR wins.
+ERIN_START=$SECONDS
+ERIN_LABEL="erin.sh"
+ERIN_HEARTBEAT_PID=""
+if [ -n "${NO_COLOR:-}" ] || [ "${ERIN_COLOR:-}" = "never" ]; then
+  C_OK=""; C_BAD=""; C_RUN=""; C_CMD=""; C_OFF=""
+elif [ -t 1 ] || [ "${ERIN_COLOR:-}" = "always" ] || [ -n "${FORCE_COLOR:-}" ]; then
+  C_OK=$'\033[1;32m'; C_BAD=$'\033[1;31m'; C_RUN=$'\033[1;36m'
+  C_CMD=$'\033[36m'; C_OFF=$'\033[0m'
+else
+  C_OK=""; C_BAD=""; C_RUN=""; C_CMD=""; C_OFF=""
+fi
+# Ask child tools for their own terminal colours too (cargo/git/etc
+# normally switch colour off when piped into the Run panel).
+if [ -n "$C_OFF" ]; then
+  export FORCE_COLOR="${FORCE_COLOR:-1}" CLICOLOR_FORCE="${CLICOLOR_FORCE:-1}"
+  export CARGO_TERM_COLOR="${CARGO_TERM_COLOR:-always}"
+  export TERM="${TERM:-xterm-256color}"
+fi
+
+fmt_elapsed() { # seconds -> 3s / 1m05s / 1h02m03s
+  local t="$1"
+  if [ "$t" -lt 60 ]; then printf '%ss' "$t"
+  elif [ "$t" -lt 3600 ]; then printf '%dm%02ds' $((t/60)) $((t%60))
+  else printf '%dh%02dm%02ds' $((t/3600)) $(((t%3600)/60)) $((t%60)); fi
+}
+
+print_running() { # label
+  printf '%s▶ RUNNING: %s — started %s (Ctrl-C to stop)%s\n' \
+    "$C_RUN" "$1" "$(date +%H:%M:%S)" "$C_OFF"
+}
+
+print_verdict() { # exit-code label [elapsed-seconds]
+  local code="$1" label="$2" elapsed="${3:-$((SECONDS-ERIN_START))}"
+  if [ "$code" -eq 0 ]; then
+    printf '%s✅ COMPLETED SUCCESS!!! — %s (exit 0, %s)%s\n' \
+      "$C_OK" "$label" "$(fmt_elapsed "$elapsed")" "$C_OFF"
+  else
+    printf '%s❌ COMPLETELY FAILED!!! — %s (exit %s, %s)%s\n' \
+      "$C_BAD" "$label" "$code" "$(fmt_elapsed "$elapsed")" "$C_OFF"
+  fi
+}
+
+# A silent build must not look hung: a heartbeat line every
+# ERIN_HEARTBEAT_SECS (default 30, 0 disables) while a non-interactive
+# action runs. Killed and waited before the verdict, so the verdict
+# is always the last line.
+start_heartbeat() { # label
+  local every="${ERIN_HEARTBEAT_SECS:-30}"
+  case "$every" in ''|*[!0-9]*) every=30 ;; esac
+  [ "$every" -gt 0 ] || return 0
+  (
+    trap 'kill $! 2>/dev/null; exit 0' TERM INT
+    while true; do
+      sleep "$every" & wait $!
+      printf '%s⏳ still running: %s — %s elapsed, not hung (Ctrl-C to stop)%s\n' \
+        "$C_RUN" "$1" "$(fmt_elapsed $((SECONDS-ERIN_START)))" "$C_OFF" >&2
+    done
+  ) &
+  ERIN_HEARTBEAT_PID=$!
+}
+stop_heartbeat() {
+  if [ -n "$ERIN_HEARTBEAT_PID" ]; then
+    kill "$ERIN_HEARTBEAT_PID" 2>/dev/null
+    wait "$ERIN_HEARTBEAT_PID" 2>/dev/null
+    ERIN_HEARTBEAT_PID=""
+  fi
+}
+
 fn_name() { echo "cmd_$(echo "$1" | tr '-' '_')_$(echo "$2" | tr '-' '_')"; }
 
 action_commands() { # repo action -> command lines on stdout
@@ -393,7 +468,12 @@ run_action() { # repo action
       rid="${row%%|*}"
       [ "$rid" = "all" ] && continue
       echo "== $rid"
-      do_pull "$rid" || failed=1
+      local pull_start=$SECONDS
+      if do_pull "$rid"; then
+        print_verdict 0 "$rid pull" $((SECONDS-pull_start))
+      else
+        print_verdict 1 "$rid pull" $((SECONDS-pull_start)); failed=1
+      fi
     done
     [ "$failed" -eq 0 ] && echo "erin.sh: pull-all clean" || echo "erin.sh: pull-all done, some repos skipped (see above)" >&2
     return "$failed"
@@ -408,7 +488,7 @@ run_action() { # repo action
   fi
   while IFS= read -r line; do
     [ -n "$line" ] || continue
-    echo "+ $line"
+    printf '%s+ %s%s\n' "$C_CMD" "$line" "$C_OFF"
     if [ "$DRY_RUN" -eq 0 ]; then
       eval "$line" || { echo "erin.sh: command failed (exit $?), stopping" >&2; return 1; }
     fi
@@ -527,7 +607,7 @@ make_scripts_executable() { # repo dir
 do_pull() { # repo — fast-forward only, refuse dirty/diverged
   local repo="$1" dir
   dir="$(repo_dir "$repo")" || return 2
-  echo "+ git -C \"$dir\" pull --ff-only"
+  printf '%s+ git -C "%s" pull --ff-only%s\n' "$C_CMD" "$dir" "$C_OFF"
   [ "$DRY_RUN" -eq 1 ] && return 0
   if [ ! -d "$dir/.git" ]; then
     local url
@@ -668,15 +748,39 @@ main() {
         shift ;;
     esac
   done
-  if [ -z "$repo" ]; then interactive; return $?; fi
+  if [ -z "$repo" ]; then
+    ERIN_LABEL="erin.sh menu"
+    interactive; return $?
+  fi
   if [ -z "$action" ]; then
     echo "erin.sh: $repo actions: $(repo_field "$repo" 4)" >&2
     return 2
   fi
+  ERIN_LABEL="$repo $action"
+  [ "$DRY_RUN" -eq 1 ] && ERIN_LABEL="$ERIN_LABEL (dry-run)"
+  print_running "$ERIN_LABEL"
+  start_heartbeat "$ERIN_LABEL"
   if [ "$do_pull_first" -eq 1 ] && [ "$action" != "pull" ]; then
-    do_pull "$repo" || return 1
+    local pull_start=$SECONDS
+    if do_pull "$repo"; then
+      print_verdict 0 "$repo pull" $((SECONDS-pull_start))
+    else
+      print_verdict 1 "$repo pull" $((SECONDS-pull_start))
+      return 1
+    fi
   fi
   run_action "$repo" "$action"
 }
 
+# Top-level wrapper: the verdict is ALWAYS the last line (except
+# --list, which must stay machine-readable JSON, and --help).
+case " $* " in
+  *" --list "*) main "$@"; exit $? ;;
+esac
+trap 'stop_heartbeat; print_verdict 130 "$ERIN_LABEL (interrupted)"; exit 130' INT
+trap 'stop_heartbeat; print_verdict 143 "$ERIN_LABEL (terminated)"; exit 143' TERM
 main "$@"
+_erin_code=$?
+stop_heartbeat
+print_verdict "$_erin_code" "$ERIN_LABEL"
+exit "$_erin_code"

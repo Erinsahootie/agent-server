@@ -241,5 +241,35 @@ esac
 git -C "$tmp/pluto" checkout -q -- build.sh
 rm -rf "$tmp"
 
+# verdict banners (Erin 2026-12-20): RUNNING first, verdict LAST line
+# with exit + elapsed, success and failure; --list stays pure JSON.
+out="$(./erin.sh pluto run --dry-run 2>&1)"
+printf '%s\n' "$out" | head -1 | grep -q '^▶ RUNNING: pluto run' \
+  || { echo "FAIL: no RUNNING first line: $out"; fail=1; }
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETED SUCCESS!!! — pluto run (dry-run) (exit 0, ' \
+  || { echo "FAIL: success verdict not last line: $out"; fail=1; }
+out="$(./erin.sh nope build 2>&1)" && { echo "FAIL: unknown repo exit 0"; fail=1; }
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETELY FAILED!!! — nope build (exit 2, ' \
+  || { echo "FAIL: failure verdict not last line: $out"; fail=1; }
+./erin.sh --list | grep -q 'COMPLETED\|RUNNING' \
+  && { echo "FAIL: --list polluted with banner"; fail=1; }
+# forced colour (clubhouse Run panel) emits ANSI; NO_COLOR suppresses it
+ERIN_COLOR=always ./erin.sh pluto run --dry-run | grep -q "$(printf '\033')\[1;32m" \
+  || { echo "FAIL: ERIN_COLOR=always emitted no ANSI"; fail=1; }
+NO_COLOR=1 ERIN_COLOR=always ./erin.sh pluto run --dry-run | grep -q "$(printf '\033')" \
+  && { echo "FAIL: NO_COLOR still emitted ANSI"; fail=1; }
+# heartbeat: a silent long action says still-running, Ctrl-C verdict last
+hb="$(mktemp -d)"; mkdir -p "$hb/agent-server"
+printf 'setInterval(()=>{},1000);\n' > "$hb/agent-server/server.js"
+out="$(ERIN_WORKSPACE="$hb" ERIN_HEARTBEAT_SECS=1 timeout -s INT 2.5 ./erin.sh agent-server run 2>&1)"
+case "$out" in
+  *"still running: agent-server run"*) echo "heartbeat ok" ;;
+  *) echo "FAIL: no heartbeat line: $out"; fail=1 ;;
+esac
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETELY FAILED!!!' \
+  || { echo "FAIL: interrupted verdict not last line: $out"; fail=1; }
+rm -rf "$hb"
+echo "verdict banners ok"
+
 [ "$fail" -eq 0 ] && echo "ALL TESTS PASSED" || echo "TESTS FAILED"
 exit "$fail"

@@ -111,6 +111,14 @@ test('run: human runs show while gate paused, output streams, audit lands', asyn
   assert.strictEqual(d.run.exitCode, 0);
   assert.match(d.output, /boot-desktop/);
   assert.match(d.output, /-m 2G/);
+  // Erin 2026-12-20: verdict is the LAST line, ANSI-coloured, and the
+  // run view carries verdict + elapsed so the panel never guesses.
+  assert.strictEqual(d.run.verdict, 'COMPLETED SUCCESS!!!');
+  assert.ok(d.run.elapsedMs >= 0);
+  const lastLine = d.output.trimEnd().split('\n').pop();
+  assert.match(lastLine, /COMPLETED SUCCESS!!! — rustos show \(exit 0, /);
+  assert.ok(lastLine.includes('\x1b[1;32m'), 'success verdict is green ANSI');
+  assert.match(d.output, /RUNNING: rustos show/);
   const s = await (await fetch(base + '/ui/state', { headers: { cookie: jar } })).json();
   assert.ok(s.audit.some(e => e.event === 'run_started' && e.actor === 'erin'));
   assert.ok(s.audit.some(e => e.event === 'run_finished' && e.exitCode === 0));
@@ -127,6 +135,11 @@ test('run: busy 409, stop kills, dry-run echoes only', async () => {
   r = await post(jar, csrf, '/ui/run/stop', {});
   assert.strictEqual(r.status, 200);
   assert.strictEqual((await r.json()).run.status, 'killed');
+  // Stopped run: server appends the FAILED verdict as the last line.
+  const stopped = await waitStatus(jar, ['killed']);
+  assert.strictEqual(stopped.run.verdict, 'COMPLETELY FAILED!!!');
+  assert.match(stopped.output.trimEnd().split('\n').pop(),
+    /COMPLETELY FAILED!!! — agent-server run \(stopped by human, /);
   r = await post(jar, csrf, '/ui/run/stop', {});
   assert.strictEqual(r.status, 409, 'nothing running now');
 
@@ -135,4 +148,39 @@ test('run: busy 409, stop kills, dry-run echoes only', async () => {
   const d = await waitStatus(jar, ['done', 'failed']);
   assert.strictEqual(d.run.status, 'done');
   assert.match(d.output, /\+ cargo run --release -p pluto-browser/);
+});
+
+test('run: failed action ends COMPLETELY FAILED!!! last line', async () => {
+  const jar = await login('erin-tok');
+  const csrf = await csrfOf(jar);
+  // pluto dir does not exist in the fixture workspace -> exit 1.
+  const r = await post(jar, csrf, '/ui/run', { repo: 'pluto', action: 'build' });
+  assert.strictEqual(r.status, 201);
+  const d = await waitStatus(jar, ['done', 'failed']);
+  assert.strictEqual(d.run.status, 'failed');
+  assert.strictEqual(d.run.verdict, 'COMPLETELY FAILED!!!');
+  const lastLine = d.output.trimEnd().split('\n').pop();
+  assert.match(lastLine, /COMPLETELY FAILED!!! — pluto build \(exit 1, /);
+  assert.ok(lastLine.includes('\x1b[1;31m'), 'failure verdict is red ANSI');
+});
+
+test('ui: ANSI renderer colours safely, strips escapes, \\r overwrites', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'ui.js'), 'utf8');
+  const block = src.split('/* ansi-renderer:start */')[1]
+    .split('/* ansi-renderer:end */')[0];
+  assert.ok(!/innerHTML/.test(block), 'renderer must never use innerHTML');
+  const ansiToSegments = new Function(
+    block + '; return ansiToSegments;')();
+  const segs = ansiToSegments(
+    '\x1b[1;32mgreen\x1b[0m plain \x1b[38;5;196mred256\x1b[48;2;1;2;3m bg' +
+    '\x1b]8;;http://evil\x07link\x1b]8;;\x07 <script>alert(1)</script>');
+  const text = segs.map(x => x.text).join('');
+  assert.ok(text.includes('<script>alert(1)</script>'), 'markup stays literal text');
+  assert.ok(!text.includes('evil') && !text.includes('\x1b'), 'OSC/escapes stripped');
+  assert.strictEqual(segs.find(x => x.text === 'green').style.bold, true);
+  assert.ok(segs.find(x => x.text === 'green').style.fg);
+  assert.ok(segs.some(x => x.style.fg === 'rgb(255,0,0)'), '256-colour fg');
+  assert.ok(segs.some(x => x.style.bg === 'rgb(1,2,3)'), 'truecolour bg');
+  const prog = ansiToSegments('10%\r20%\r100%\ndone');
+  assert.strictEqual(prog.map(x => x.text).join(''), '100%\ndone');
 });

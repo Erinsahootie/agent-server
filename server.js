@@ -501,12 +501,38 @@ function erinList() {
   });
 }
 let currentRun = null; // {id, repo, action, by, startedAt, status, exitCode, output, totalBytes, child, timer}
+const runElapsedMs = r => Math.max(0,
+  (r.finishedAt ? Date.parse(r.finishedAt) : Date.now()) - Date.parse(r.startedAt));
+const fmtElapsed = ms => { const t = Math.round(ms / 1000);
+  return t < 60 ? `${t}s` : t < 3600 ? `${Math.floor(t/60)}m${String(t%60).padStart(2,'0')}s`
+    : `${Math.floor(t/3600)}h${String(Math.floor(t%3600/60)).padStart(2,'0')}m${String(t%60).padStart(2,'0')}s`; };
+// Erin 2026-12-20: the last line of every run is an unmistakable verdict.
+// erin.sh prints its own; the server appends one when it cannot have
+// (stop/timeout/spawn failure), so the panel never ends on a guess.
+const runVerdict = r => !r || r.status === 'running' ? null
+  : r.status === 'done' ? 'COMPLETED SUCCESS!!!' : 'COMPLETELY FAILED!!!';
+function runBanner(r) {
+  const ok = r.status === 'done';
+  const why = r.status === 'killed' ? 'stopped by human'
+    : r.status === 'timeout' ? 'timed out' : `exit ${r.exitCode == null ? '?' : r.exitCode}`;
+  return `\x1b[1;${ok ? 32 : 31}m${ok ? '\u2705' : '\u274c'} ${runVerdict(r)} \u2014 ` +
+    `${r.repo} ${r.action} (${why}, ${fmtElapsed(runElapsedMs(r))})\x1b[0m\n`;
+}
 const runView = r => r ? { id: r.id, repo: r.repo, action: r.action, by: r.by,
   startedAt: r.startedAt, finishedAt: r.finishedAt || null, status: r.status,
-  exitCode: r.exitCode, pull: !!r.pull, dryRun: !!r.dryRun } : null;
+  exitCode: r.exitCode, pull: !!r.pull, dryRun: !!r.dryRun,
+  elapsedMs: runElapsedMs(r), verdict: runVerdict(r) } : null;
 function finishRun(r, status, exitCode) {
   if (r.status !== 'running') return;
   r.status = status; r.exitCode = exitCode; r.finishedAt = now();
+  // Verdict last line, appended once. Late output after a stop/timeout
+  // is spliced in BEFORE it (see onData), never after.
+  if (!/(COMPLETED SUCCESS!!!|COMPLETELY FAILED!!!)[^\n]*\n?$/.test(r.output.trimEnd())) {
+    const banner = (r.output && !r.output.endsWith('\n') ? '\n' : '') + runBanner(r);
+    r.output = (r.output + banner).slice(-262144);
+    r.totalBytes += Buffer.byteLength(banner);
+    r.banner = banner;
+  }
   clearTimeout(r.timer);
   audit(status === 'killed' ? 'run_stopped' : status === 'timeout' ? 'run_timeout' : 'run_finished',
         r.by, { detail: `${r.repo} ${r.action}`, exitCode });
@@ -532,6 +558,11 @@ async function startRun(me, b) {
   if (b.pull) args.push('--pull');
   if (b.dryRun) args.push('--dry-run');
   const env = { ...process.env,
+    // Terminal colours in the panel, like Erin's own terminal: erin.sh
+    // banners/commands + cargo/git colour even though stdout is a pipe.
+    // ui.js renders ANSI SGR safely (text nodes only, no innerHTML).
+    ERIN_COLOR: 'always', FORCE_COLOR: '1', CLICOLOR_FORCE: '1',
+    CARGO_TERM_COLOR: 'always', TERM: process.env.TERM || 'xterm-256color',
     DISPLAY: process.env.DISPLAY || ':0',
     XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}` };
   if (process.env.WAYLAND_DISPLAY) env.WAYLAND_DISPLAY = process.env.WAYLAND_DISPLAY;
@@ -543,7 +574,10 @@ async function startRun(me, b) {
   const onData = chunk => {
     const text = chunk.toString('utf8');
     r.totalBytes += Buffer.byteLength(text);
-    r.output = (r.output + text).slice(-262144); // keep last 256 KiB
+    if (r.banner && r.output.endsWith(r.banner))
+      r.output = (r.output.slice(0, -r.banner.length) + text + r.banner).slice(-262144);
+    else
+      r.output = (r.output + text).slice(-262144); // keep last 256 KiB
   };
   child.stdout.on('data', onData); child.stderr.on('data', onData);
   child.on('error', e => { onData(`spawn failed: ${e.message}\n`); finishRun(r, 'failed', null); });
