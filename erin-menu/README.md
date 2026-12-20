@@ -42,7 +42,10 @@ refuses a dirty tree (it tells you and stops; in the menu you can
 still pick an action). Untracked build output never blocks a pull:
 `target/`, `build/`, `dist/`, `node_modules/`, `__pycache__/` at any
 depth, `*.bak-box` backups, and built `runtime/*-runtime` binaries.
-Modified tracked files and real untracked source still refuse.
+Modified tracked files and real untracked source still refuse
+(including tracked files inside build dirs). The dirty check makes
+git skip artifact trees during its scan, so a huge `target/` can't
+make pull-all appear hung (pluto, 2026-12-19).
 Every command echoes with a `+` before it runs.
 Ctrl-C stops the current action.
 

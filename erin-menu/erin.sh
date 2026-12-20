@@ -438,9 +438,26 @@ is_build_artifact() { # path
 
 blocking_status() { # dir -> porcelain lines that block a pull
   local line path
-  # -uall: without it git collapses untracked dirs (crates/x/target/
-  # shows as "?? crates/") and the artifact filter can't see inside.
-  git -C "$1" status --porcelain --untracked-files=all | while IFS= read -r line; do
+  # Two passes, so git skips artifact trees during the scan instead of
+  # listing every file in them: the old single -uall pass enumerated
+  # pluto's whole target/ (100k+ files, then a bash loop over each)
+  # and pull-all appeared hung on-box 2026-12-19.
+  # Pass 1: tracked changes only, NO excludes — a modified tracked
+  # file blocks even inside target/ & friends.
+  # Pass 2: untracked only (-uall so crates/x/target/ doesn't collapse
+  # to "?? crates/"), with pathspec excludes so git never descends
+  # into artifact dirs. is_build_artifact stays as belt-and-braces for
+  # shapes the globs miss (e.g. a plain file named "target").
+  {
+    git -C "$1" status --porcelain --untracked-files=no
+    git -C "$1" status --porcelain --untracked-files=all -- . \
+      ':(exclude,glob)**/target/**' ':(exclude,glob)**/build/**' \
+      ':(exclude,glob)**/dist/**' ':(exclude,glob)**/node_modules/**' \
+      ':(exclude,glob)**/__pycache__/**' \
+      ':(exclude,glob)**/*.bak-box' ':(exclude,glob)**/*.bak-box/**' \
+      ':(exclude,glob)**/runtime/*-runtime' \
+      | grep '^??' || true
+  } | while IFS= read -r line; do
     path="${line:3}"
     path="${path##* -> }"
     path="${path%\"}"; path="${path#\"}"

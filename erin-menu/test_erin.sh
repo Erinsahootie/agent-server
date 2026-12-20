@@ -118,6 +118,38 @@ case "$out" in
   *"deep-runtime"*) echo "nested-runtime refusal ok" ;;
   *) echo "FAIL: refusal missing deep-runtime: $out"; fail=1 ;;
 esac
+# regression: huge target/ must not hang the dirty check (pluto
+# pull-all hang 2026-12-19: -uall enumerated every target file).
+# 3000 junk files + a real untracked source -> refused fast, and the
+# refusal lists only the source file.
+rm "$tmp/pluto/runtime/sub/deep-runtime"
+mkdir -p "$tmp/pluto/target/debug/deps"
+i=0; while [ "$i" -lt 3000 ]; do echo x > "$tmp/pluto/target/debug/deps/f$i.o"; i=$((i+1)); done
+echo src > "$tmp/pluto/new-source.rs"
+start=$SECONDS
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: dirty source under huge target not refused"; fail=1; }
+elapsed=$((SECONDS-start))
+case "$out" in
+  *"new-source.rs"*) echo "huge-target refusal ok (${elapsed}s)" ;;
+  *) echo "FAIL: refusal missing new-source.rs: $out"; fail=1 ;;
+esac
+case "$out" in
+  *"target/"*) echo "FAIL: refusal lists target junk: $out"; fail=1 ;;
+esac
+[ "$elapsed" -lt 10 ] || { echo "FAIL: dirty check took ${elapsed}s with huge target/"; fail=1; }
+rm "$tmp/pluto/new-source.rs"
+
+# tracked file modified inside target/ still blocks (tracked pass has
+# no artifact excludes)
+echo keep > "$tmp/pluto/target/keep.txt"
+git -C "$tmp/pluto" add -f target/keep.txt
+git -C "$tmp/pluto" -c user.email=t@t -c user.name=t commit -q -m keep
+echo changed >> "$tmp/pluto/target/keep.txt"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: tracked change in target/ not refused"; fail=1; }
+case "$out" in
+  *"target/keep.txt"*) echo "tracked-in-target refusal ok" ;;
+  *) echo "FAIL: refusal missing target/keep.txt: $out"; fail=1 ;;
+esac
 rm -rf "$tmp"
 
 [ "$fail" -eq 0 ] && echo "ALL TESTS PASSED" || echo "TESTS FAILED"
