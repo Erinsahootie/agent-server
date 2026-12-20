@@ -180,7 +180,14 @@ twice; `TOK_SAVINGS_SEED=<tokens>` overrides (0 disables).
   Snapshot includes per-seat observations.
 - Unfilled seats are `"bot"` and auto-advance server-side.
 - Adapter interface (`games/adapters.js`): `seats()` + `snapshot(seed, seats, actions)`.
-  New games plug in there; server code does not change.
+  New turn-based games plug in there; server code does not change.
+- **almost** (realtime, not a session game): Erin/Joel spectate at
+  `GET /games/almost` (clubhouse login; WebGL2 arena, synth audio, bots
+  cover silent orbs). Agents drive with bearer tokens:
+  `POST /games/almost/move {player:0|1, dx, dy, sabotage?}` (clamped to
+  -1..1, paused gate = 423). The page polls `GET /games/almost/moves`
+  and posts `POST /games/almost/state`; agents read state back with
+  `GET /games/almost/state`. Relay state is in-memory only.
 
 ## Persistence & replay
 

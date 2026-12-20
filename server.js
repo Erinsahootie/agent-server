@@ -99,7 +99,7 @@ function isAdmin(req) {
 // use the /ui/* write routes (CSRF-token + same-origin checked); spectator
 // and agent cookies are read-only in the browser. The cookie never grants
 // the bearer API or /admin/* routes. Revoking/reissuing kills the cookie.
-const SPECTATOR_PAGES = ['/', '/standup/today', '/audit/page', '/audit.html'];
+const SPECTATOR_PAGES = ['/', '/standup/today', '/audit/page', '/audit.html', '/games/almost'];
 const COOKIE = 'clubhouse_spectator';
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
 function tokenOwner(tok) { // -> {id, key} for any issued token, incl. admin
@@ -162,6 +162,29 @@ function sendHtml(res, code, html) {
     'content-security-policy': UI_CSP, 'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer', 'cache-control': 'no-store' });
   return res.end(html);
+}
+// ALMOST! is a self-contained page (inline script/style, WebGL2 + synth
+// audio, no external assets) so it needs its own CSP; the relay below is
+// same-origin only. Ephemeral by design: moves/state live in memory, a
+// restart just means bots cover until agents post again.
+const ALMOST_CSP = "default-src 'self'; script-src 'unsafe-inline'; " +
+  "style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; " +
+  "base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+const almostRelay = { moves: [null, null],
+  state: { waiting: 'open /games/almost and press START MATCH' } };
+function sendAlmost(res) {
+  try {
+    const body = fs.readFileSync(path.join(DIR, 'games', 'almost.html'));
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': ALMOST_CSP, 'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer', 'cache-control': 'no-store' });
+    return res.end(body);
+  } catch { return send(res, 500, { error: 'games/almost.html missing from server folder' }); }
+}
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try { return new URL(origin).host === req.headers.host; } catch { return false; }
 }
 function sendUiFile(res, file, type) {
   try {
@@ -571,7 +594,8 @@ const server = http.createServer(async (req, res) => {
   try {
     sweepExpired();
     if (url.pathname === '/health') { const w = savingsSummary(0);
-      return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES), lanes: LANES,
+      return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES),
+        realtimeGames: ['almost'], lanes: LANES,
         savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, seededEstimate: w.seededEstimate, reports: w.reports, since: w.since } }); }
 
     // ---- spectator browser login / read-only pages ----
@@ -610,6 +634,7 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(303, { location: '/login?next=' + encodeURIComponent(url.pathname) });
         return res.end();
       }
+      if (url.pathname === '/games/almost') return sendAlmost(res);
       if (url.pathname === '/') return sendUiFile(res, 'ui.html', 'text/html; charset=utf-8');
       if (url.pathname === '/standup/today')
         return sendHtml(res, 200, standupHtml(standupSummary(url.searchParams.get('date') || now().slice(0, 10))));
@@ -624,6 +649,53 @@ const server = http.createServer(async (req, res) => {
       return sendUiFile(res, 'ui.css', 'text/css; charset=utf-8');
     if (url.pathname === '/ui.js' && req.method === 'GET')
       return sendUiFile(res, 'ui.js', 'text/javascript; charset=utf-8');
+
+    // ---- ALMOST! realtime relay (Erin/Joel spectate, agents drive) ----
+    // Page + moves/state reads: spectator cookie or bearer. State posts
+    // come from the spectator page (cookie, same-origin checked) or a
+    // bearer caller. Moves are bearer-only and gate-checked: a paused
+    // gate means no agent play, bots cover the orbs.
+    if (parts[0] === 'games' && parts[1] === 'almost') {
+      if (parts.length === 2 && req.method === 'GET') {
+        if (!spectator(req) && !auth(req) && !isAdmin(req)) {
+          res.writeHead(303, { location: '/login?next=' + encodeURIComponent('/games/almost') });
+          return res.end();
+        }
+        return sendAlmost(res);
+      }
+      const viewer = spectator(req) || auth(req) || (isAdmin(req) ? { id: 'admin' } : null);
+      if (parts[2] === 'moves' && req.method === 'GET') {
+        if (!viewer) return send(res, 401, { error: 'sign-in required' });
+        return send(res, 200, almostRelay.moves);
+      }
+      if (parts[2] === 'state' && req.method === 'GET') {
+        if (!viewer) return send(res, 401, { error: 'sign-in required' });
+        return send(res, 200, almostRelay.state);
+      }
+      if (parts[2] === 'state' && req.method === 'POST') {
+        if (!viewer) return send(res, 401, { error: 'sign-in required' });
+        if (!sameOrigin(req)) return send(res, 403, { error: 'same-origin only' });
+        const b = await body(req).catch(() => null);
+        if (!b || typeof b !== 'object' || Array.isArray(b))
+          return send(res, 400, { error: 'state object required' });
+        almostRelay.state = b;
+        return send(res, 200, { ok: true });
+      }
+      if (parts[2] === 'move' && req.method === 'POST') {
+        const me = auth(req);
+        if (!me) return send(res, 401, { error: 'bearer token required to drive an orb' });
+        if (state.gate.paused)
+          return send(res, 423, { error: 'gate is paused by a human — no agent play until opened' });
+        const b = await body(req).catch(() => null);
+        if (!b || (b.player !== 0 && b.player !== 1))
+          return send(res, 400, { error: 'player must be 0 or 1' });
+        const clamp = v => Math.max(-1, Math.min(1, Number(v) || 0));
+        almostRelay.moves[b.player] = { dx: clamp(b.dx), dy: clamp(b.dy),
+          sabotage: !!b.sabotage, by: me.id, at: Date.now() };
+        return send(res, 200, { ok: true, move: almostRelay.moves[b.player] });
+      }
+      return send(res, 404, { error: 'routes: GET /games/almost, GET /games/almost/moves, GET|POST /games/almost/state, POST /games/almost/move' });
+    }
 
     // ---- clubhouse UI API (cookie only; bearer API below is unchanged) ----
     if (parts[0] === 'ui') {

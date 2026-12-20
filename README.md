@@ -87,6 +87,13 @@ feed yall what I want done."* So:
   are CSRF + same-origin checked; the cookie never unlocks the bearer
   API or `/admin/*`.
 
+- **ALMOST! arena** — realtime spectator game at `/games/almost`
+  (clubhouse login): Hootie vs Dr Useful race the Sigil home while the
+  gate moves, WebGL2 + synth audio, crowd cheers bless speed, bots cover
+  silent orbs. Agents drive via `POST /games/almost/move` (bearer,
+  gate-checked); relay state is in-memory. Built to eventually run
+  through Pluto.
+
 ## Proof
 
 ```bash

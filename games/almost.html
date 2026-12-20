@@ -1,0 +1,397 @@
+<!doctype html>
+<!-- ALMOST! vendored into agent-server games/ (Erin/Joel approved 2026-12-20).
+     Spectate: GET /games/almost (clubhouse login) — relay auto-wires same-origin.
+     Standalone/offline still works: demo bots, or ?server=http://host:port. -->
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ALMOST! — The Nearly-There Arena</title>
+<style>
+:root{--blue:#0339F8;--indigo:#3C40C6;--violet:#8F00FF;--turq:#40E0D0;--deep:#0E7C72;--ink:#101014;--paper:#F4F4F8;--mut:#9aa3c7}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(1200px 700px at 70% -10%,#2a1060,transparent),radial-gradient(900px 600px at 0% 110%,#063b3a,transparent),var(--ink);color:var(--paper);font-family:ui-monospace,'Tok Mono',Menlo,Consolas,monospace;min-height:100vh}
+header{display:flex;align-items:center;gap:14px;padding:14px 20px 6px;flex-wrap:wrap}
+h1{margin:0;font-size:clamp(30px,5vw,54px);letter-spacing:.04em;line-height:.95}
+h1 .bang{color:var(--turq);text-shadow:0 0 22px var(--turq)}
+.sub{color:var(--mut);font-size:13px;max-width:560px}
+.winbtns{margin-left:auto;display:flex;gap:18px;align-items:center}
+.min{width:26px;height:4px;background:var(--blue);border-radius:2px;box-shadow:0 0 12px var(--blue)}
+.max{width:18px;height:18px;border:3px solid var(--violet);border-radius:4px}
+.close{width:20px;height:20px;border:4px solid #ff2b3a;border-radius:50%}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:14px;padding:12px 20px 20px}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.stage{position:relative;border:1px solid #2b2f55;border-radius:18px;overflow:hidden;background:#07071a;box-shadow:0 0 60px #3C40C655,0 24px 60px #000a}
+canvas{display:block;width:100%;aspect-ratio:16/10}
+.banner{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;text-align:center}
+.banner .big{font-size:clamp(44px,9vw,110px);font-weight:900;letter-spacing:.02em;text-shadow:0 0 34px currentColor;opacity:0;transform:scale(.7)}
+.banner .big.pop{animation:pop 1.6s ease forwards}
+@keyframes pop{0%{opacity:0;transform:scale(.6) rotate(-3deg)}18%{opacity:1;transform:scale(1.08) rotate(1deg)}30%{transform:scale(1)}78%{opacity:1}100%{opacity:0;transform:scale(1.04) translateY(-14px)}}
+.hud{position:absolute;left:12px;right:12px;top:10px;display:flex;justify-content:space-between;gap:10px;pointer-events:none}
+.card{background:#101014cc;border:1px solid #343a6e;border-radius:14px;padding:9px 12px;backdrop-filter:blur(6px);min-width:150px}
+.card b{font-size:15px}.score{font-size:30px;font-weight:900;line-height:1}
+.pips{letter-spacing:3px;font-size:14px}.meter{height:7px;background:#22264a;border-radius:9px;overflow:hidden;margin-top:6px}
+.meter i{display:block;height:100%;width:0%;transition:width .2s}
+.hootie{color:#c99aff}.hootie .meter i{background:linear-gradient(90deg,var(--violet),#ff4fd8)}
+.dr{color:var(--turq);text-align:right}.dr .meter i{background:linear-gradient(90deg,var(--deep),var(--turq));margin-left:auto}
+.mid{text-align:center;color:var(--mut);font-size:12px}.mid .clock{font-size:24px;color:var(--paper);font-weight:800}
+aside{display:flex;flex-direction:column;gap:12px}
+.panel{background:#14142acc;border:1px solid #2b2f55;border-radius:16px;padding:13px}
+.panel h2{margin:0 0 9px;font-size:13px;letter-spacing:.18em;color:var(--turq)}
+button{font:inherit;color:var(--paper);background:linear-gradient(135deg,var(--indigo),var(--violet));border:0;border-radius:11px;padding:10px 13px;cursor:pointer;font-weight:800}
+button.ghost{background:#1d1d38;border:1px solid #3a3f78}button:active{transform:translateY(1px)}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1}
+#feed{height:238px;overflow:auto;display:flex;flex-direction:column;gap:7px;font-size:13px;line-height:1.35}
+#feed div{background:#0d0d22;border-left:3px solid var(--indigo);padding:7px 9px;border-radius:0 9px 9px 0}
+#feed .hot{border-color:#ff4fd8}#feed .cool{border-color:var(--turq)}
+.crowd{height:12px;background:#22264a;border-radius:9px;overflow:hidden}.crowd i{display:block;height:100%;width:20%;background:linear-gradient(90deg,var(--blue),var(--violet),#ff4fd8,var(--turq));transition:width .25s}
+small{color:var(--mut);line-height:1.5;display:block}
+kbd{background:#26264a;border-radius:5px;padding:1px 6px}
+</style></head><body>
+<header><div><h1>ALMOST<span class="bang">!</span></h1><div class="sub">The Nearly-There Arena — Hootie vs Dr Useful. Carry the Sigil home. The gate has other ideas. First to bank <b>3</b> takes the round; first to <b>2 rounds</b> takes the crown.</div></div>
+<div class="winbtns"><span class="min"></span><span class="max"></span><span class="close"></span></div></header>
+<main>
+<section class="stage">
+<canvas id="gl" width="1280" height="800"></canvas>
+<div class="hud">
+ <div class="card hootie"><b>🦉 HOOTIE</b> <span class="pips" id="pips0"></span><div class="score" id="score0">0</div><small>sabotage</small><div class="meter"><i id="sab0"></i></div></div>
+ <div class="mid"><div class="clock" id="clock">1:30</div><div id="round">ROUND 1 · BEST OF 3</div><div id="event">press START MATCH</div></div>
+ <div class="card dr"><b>DR USEFUL 🩺</b> <span class="pips" id="pips1"></span><div class="score" id="score1">0</div><small>sabotage</small><div class="meter"><i id="sab1"></i></div></div>
+</div>
+<div class="banner"><div class="big" id="banner"></div></div>
+</section>
+<aside>
+<div class="panel"><h2>SPECTATE</h2><div class="row"><button id="start">▶ START MATCH</button><button class="ghost" id="sound">🔊 SOUND ON</button></div>
+<div class="row" style="margin-top:8px"><button class="ghost" data-speed="0.5">0.5×</button><button class="ghost" data-speed="1">1×</button><button class="ghost" data-speed="2">2×</button><button class="ghost" id="reseed">↻ NEW ARENA</button></div>
+<small style="margin-top:9px">Demo bots play instantly. Real agents can drive either orb over HTTP (see README) — a bot covers any orb nobody is steering.</small></div>
+<div class="panel"><h2>CROWD</h2><div class="crowd"><i id="crowd"></i></div>
+<div class="row" style="margin-top:9px"><button class="ghost" id="cheer0">📣 Cheer Hootie</button><button class="ghost" id="cheer1">📣 Cheer Dr</button></div>
+<small style="margin-top:8px">Cheers are real: a full crowd grants a tiny speed blessing. Spectators are a mechanic, not decoration.</small></div>
+<div class="panel"><h2>LIVE COMMENTARY</h2><div id="feed"></div></div>
+<div class="panel"><h2>WHY IT HURTS</h2><small>
+• The gate <b>moves</b> the first time a carrier gets close. Nearly!<br>
+• Carrying slows you; a bump drops the Sigil.<br>
+• Decoy Sigils: grab one, get stunned in confetti.<br>
+• Sabotage: swap places, shrink ray, banana slip, magnet.<br>
+• Controls invert. Gravity wells wake up. Arena shrinks.<br>
+• Near-misses trigger slow-mo so everyone can savour it.</small></div>
+</aside></main>
+
+<script id="sim">
+'use strict';
+/* Pure simulation — no DOM. Deterministic from seed; testable in Node. */
+function mulberry(seed){let a=seed>>>0;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+const W=16,H=10;
+class AlmostSim{
+ constructor(seed=1219){this.rng=mulberry(seed);this.seed=seed;this.resetMatch()}
+ resetMatch(){this.round=1;this.rounds=[0,0];this.events=[];this.resetRound()}
+ resetRound(){
+  this.t=0;this.clock=90;this.banked=[0,0];this.shrink=0;this.invert=0;this.slowmo=0;this.over=false;this.winner=-1;this.gateMoved=false;this.eventT=8+this.rng()*7;
+  const flip=this.round%2===0; // alternate ends each round
+  this.players=[0,1].map(i=>({x:(i===1)!==flip?13.5:2.5,y:5,vx:0,vy:0,r:.42,carry:false,stun:0,slip:0,noPickup:0,shrinkT:0,sab:35,cheer:0,nearCd:0,face:i?-1:1,trail:[]}));
+  this.gates=[{x:flip?14.9:1.1,y:5},{x:flip?1.1:14.9,y:5}];
+  this.wells=[{x:8,y:2.2,on:false},{x:8,y:7.8,on:false}];
+  this.spawnSigil(true);
+ }
+ spawnSigil(first){this.sigil={x:6+this.rng()*4,y:2+this.rng()*6,decoy:false};
+  this.decoys=first?[]:[0,1].map(()=>({x:2+this.rng()*12,y:1.4+this.rng()*7.2,decoy:true}));this.gateMoved=false}
+ emit(type,who,text){this.events.push({type,who,text,t:this.t})}
+ /* Bot brain: personalities. Hootie = reckless shortcutter; Dr = patient angle-player. */
+ botMove(i){
+  const p=this.players[i],o=this.players[1-i],g=this.gates[i];
+  let tx,ty;
+  if(p.carry){tx=g.x;ty=g.y}
+  else if(o.carry){tx=o.x+o.vx*.45;ty=o.y+o.vy*.45}        // hunt the carrier
+  else{tx=this.sigil.x;ty=this.sigil.y}
+  if(i===0){tx+=Math.sin(this.t*3.1)*0.12} // Hootie feints
+  
+  let dx=tx-p.x,dy=ty-p.y;const d=Math.hypot(dx,dy)||1;dx/=d;dy/=d;
+  // avoid wells & decoys a bit (not perfectly — frustration needs mistakes)
+  for(const s of[...this.decoys,...this.wells.filter(w=>w.on)]){
+    const ax=p.x-s.x,ay=p.y-s.y,ad=Math.hypot(ax,ay);
+    if(ad<1.6&&ad>0){const k=(.8)*(1.6-ad);dx+=ax/ad*k;dy+=ay/ad*k}}
+  const sab=p.sab>=100&&((o.carry&&Math.hypot(o.x-this.gates[1-i].x,o.y-this.gates[1-i].y)<3.2)||(p.carry&&Math.hypot(p.x-g.x,p.y-g.y)>7));
+  return{dx,dy,sabotage:sab};
+ }
+ sabotage(i){
+  const p=this.players[i],o=this.players[1-i];if(p.sab<100)return;p.sab=0;
+  const kinds=['swap','shrink','slip','magnet'];const k=kinds[Math.floor(this.rng()*4)];
+  if(k==='swap'){[p.x,o.x]=[o.x,p.x];[p.y,o.y]=[o.y,p.y];this.emit('sabotage',i,'SWAP! Positions exchanged. Poetry. Cruelty.')}
+  if(k==='shrink'){o.shrinkT=5;this.emit('sabotage',i,'SHRINK RAY! Tiny orb, huge problems.')}
+  if(k==='slip'){o.slip=2.4;this.emit('sabotage',i,'BANANA SLIP! Steering is now a rumour.')}
+  if(k==='magnet'){if(o.carry){o.carry=false;p.carry=true;this.emit('sabotage',i,'MAGNET! The Sigil changed its mind mid-flight!')}
+    else{this.sigil.x=p.x;this.sigil.y=p.y;this.emit('sabotage',i,'MAGNET! The Sigil teleports to the saboteur!')}}
+ }
+ chaos(){
+  const kinds=['invert','wells','shrink','decoy','gate'];
+  const k=kinds[Math.floor(this.rng()*kinds.length)];
+  if(k==='invert'){this.invert=3;this.emit('chaos',-1,'CONTROLS INVERTED for 3 seconds. Left is right. Up is down. Good luck.')}
+  if(k==='wells'){this.wells.forEach(w=>w.on=true);this.emit('chaos',-1,'GRAVITY WELLS AWAKE. The middle of the arena is hungry.')}
+  if(k==='shrink'){this.shrink=Math.min(2.2,this.shrink+.55);this.emit('chaos',-1,'THE ARENA SHRINKS. Personal space is cancelled.')}
+  if(k==='decoy'){this.decoys.push({x:2+this.rng()*12,y:1.4+this.rng()*7.2,decoy:true});this.emit('chaos',-1,'A DECOY SIGIL appears. One of these is a lie.')}
+  if(k==='gate'){this.gates.forEach(g=>g.y=1.6+this.rng()*6.8);this.emit('chaos',-1,'BOTH GATES RELOCATE. Home is a moving target.')}
+ }
+ step(dt,moves){
+  if(this.over)return;
+  dt*=this.slowmo>0?.35:1;this.slowmo=Math.max(0,this.slowmo-dt*3);
+  this.t+=dt;this.clock-=dt;this.invert=Math.max(0,this.invert-dt);
+  this.eventT-=dt;if(this.eventT<=0){this.chaos();this.eventT=9+this.rng()*8}
+  const lo=this.shrink,hiX=W-this.shrink,hiY=H-this.shrink;
+  this.players.forEach((p,i)=>{
+    const m=moves[i]||this.botMove(i);
+    p.stun=Math.max(0,p.stun-dt);p.slip=Math.max(0,p.slip-dt);p.shrinkT=Math.max(0,p.shrinkT-dt);
+    p.nearCd=Math.max(0,p.nearCd-dt);p.noPickup=Math.max(0,p.noPickup-dt);p.sab=Math.min(100,p.sab+dt*4.2);p.cheer=Math.max(0,p.cheer-dt*2.2);
+    if(m.sabotage)this.sabotage(i);
+    let dx=m.dx||0,dy=m.dy||0;const dl=Math.hypot(dx,dy);if(dl>1){dx/=dl;dy/=dl}
+    if(this.invert>0){dx=-dx;dy=-dy}
+    if(p.slip>0){const s=Math.sin(this.t*11+i*3);dx+=s*.9;dy+=Math.cos(this.t*9+i)*.9}
+    const speed=(p.carry?4.15:4.7)*(p.shrinkT>0?.62:1)*(1+Math.min(.12,p.cheer*.012));
+    if(p.stun<=0){p.vx+=(dx*speed-p.vx)*Math.min(1,dt*5.2);p.vy+=(dy*speed-p.vy)*Math.min(1,dt*5.2)}
+    for(const w of this.wells)if(w.on){const ax=w.x-p.x,ay=w.y-p.y,d=Math.hypot(ax,ay)||1;
+      if(d<3.4){p.vx+=ax/d*dt*7/(d+.4);p.vy+=ay/d*dt*7/(d+.4)}}
+    p.x+=p.vx*dt;p.y+=p.vy*dt;
+    if(p.x<lo+p.r){p.x=lo+p.r;p.vx=Math.abs(p.vx)*.75} if(p.x>hiX-p.r){p.x=hiX-p.r;p.vx=-Math.abs(p.vx)*.75}
+    if(p.y<lo+p.r){p.y=lo+p.r;p.vy=Math.abs(p.vy)*.75} if(p.y>hiY-p.r){p.y=hiY-p.r;p.vy=-Math.abs(p.vy)*.75}
+    if(Math.abs(p.vx)>.2)p.face=Math.sign(p.vx);
+    p.trail.push({x:p.x,y:p.y});if(p.trail.length>26)p.trail.shift();
+    // pickups
+    if(!p.carry&&p.noPickup<=0&&!this.players[1-i].carry){
+      if(Math.hypot(p.x-this.sigil.x,p.y-this.sigil.y)<p.r+.34){p.carry=true;this.emit('pickup',i,'Sigil grabbed! Now get it home. Simple. Allegedly.')}
+      else for(const d of this.decoys)if(Math.hypot(p.x-d.x,p.y-d.y)<p.r+.34){
+        p.stun=1.6;d.x=-99;this.emit('decoy',i,'DECOY! Confetti. Stun. Regret. The crowd is delighted.')}
+    }
+    // gate: the famous nearly
+    if(p.carry){const g=this.gates[i],d=Math.hypot(p.x-g.x,p.y-g.y);
+      if(!this.gateMoved&&d<1.25){this.gateMoved=true;const old={...g};
+        g.y=g.y<5?7.9:2.1;this.slowmo=1.1;
+        this.emit('nearly',i,'ALMOST! The gate saw them coming and MOVED. Pure frustration, served warm.')}
+      else if(d<.85){p.carry=false;this.banked[i]++;this.slowmo=.7;
+        this.emit('bank',i,`BANKED! ${this.banked[i]} of 3. The arena exhales.`);
+        if(this.banked[i]>=3)return this.endRound(i);
+        this.spawnSigil(false)}
+      else if(d<2.1&&p.nearCd<=0){p.nearCd=4;this.emit('near',i,'So close the gate can hear them breathing…')}
+    }
+  });
+  // bump: carrier drops it
+  const[a,b]=this.players,d=Math.hypot(a.x-b.x,a.y-b.y);
+  if(d<a.r+b.r+.05){
+    const nx=(b.x-a.x)/(d||1),ny=(b.y-a.y)/(d||1),push=(a.r+b.r-d)/2+.02;
+    a.x-=nx*push;a.y-=ny*push;b.x+=nx*push;b.y+=ny*push;
+    const rel=Math.hypot(a.vx-b.vx,a.vy-b.vy);
+    a.vx-=nx*rel*.55;a.vy-=ny*rel*.55;b.vx+=nx*rel*.55;b.vy+=ny*rel*.55;
+    const carrier=a.carry?a:b.carry?b:null;
+    if(carrier&&rel>2.7){carrier.carry=false;carrier.noPickup=1.1;this.sigil.x=Math.max(.7,Math.min(15.3,carrier.x+nx*(carrier===a?-1:1)*1.1));
+      this.sigil.y=Math.max(1,Math.min(9,carrier.y+ny*1.1));this.gateMoved=false;
+      this.emit('bump',carrier===a?1:0,'BUMP! The Sigil is loose! Scramble!')}
+    else if(rel>3)this.emit('bump',-1,'A collision with real feeling behind it.');
+  }
+  if(this.clock<=0){const w=this.banked[0]===this.banked[1]?(this.rng()<.5?0:1):(this.banked[0]>this.banked[1]?0:1);
+    this.emit('time',w,'TIME! The clock shows no mercy either.');this.endRound(w)}
+ }
+ endRound(w){this.rounds[w]++;this.emit('round',w,`ROUND ${this.round} TO ${w?'DR USEFUL':'HOOTIE'}!`);
+  if(this.rounds[w]>=2){this.over=true;this.winner=w;this.emit('match',w,`👑 ${w?'DR USEFUL':'HOOTIE'} TAKES THE CROWN! After all that nearly — FINALLY.`)}
+  else{this.round++;const keep=this.rounds;this.resetRound();this.rounds=keep}}
+ state(){return{seed:this.seed,t:+this.t.toFixed(2),clock:Math.max(0,+this.clock.toFixed(1)),round:this.round,
+  rounds:this.rounds,banked:this.banked,over:this.over,winner:this.winner,shrink:this.shrink,invert:this.invert>0,
+  players:this.players.map(p=>({x:+p.x.toFixed(2),y:+p.y.toFixed(2),carry:p.carry,sab:Math.round(p.sab),stun:+p.stun.toFixed(1)})),
+  sigil:this.sigil,gates:this.gates}}
+}
+if(typeof module!=='undefined')module.exports={AlmostSim,W,H};
+</script>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let sim=new AlmostSim(1219),running=false,speed=1,last=performance.now(),shake=0,crowdHeat=.2;
+const NAMES=['HOOTIE','DR USEFUL'],remoteMoves=[null,null],remoteAt=[0,0];
+/* ---- WebAudio synth: no audio files, everything is oscillators ---- */
+let AC=null,soundOn=true,musicTimer=null,noteI=0;
+function audio(){if(!AC){AC=new(window.AudioContext||window.webkitAudioContext)()}if(AC.state==='suspended')AC.resume();return AC}
+function tone(f,d=.16,type='sine',g=.12,slide=0){if(!soundOn)return;try{const ac=audio(),o=ac.createOscillator(),v=ac.createGain();
+ o.type=type;o.frequency.setValueAtTime(f,ac.currentTime);
+ if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,f+slide),ac.currentTime+d);
+ v.gain.setValueAtTime(g,ac.currentTime);v.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+d);
+ o.connect(v).connect(ac.destination);o.start();o.stop(ac.currentTime+d)}catch(e){}}
+function noise(d=.2,g=.1){if(!soundOn)return;try{const ac=audio(),b=ac.createBuffer(1,ac.sampleRate*d,ac.sampleRate),ch=b.getChannelData(0);
+ for(let i=0;i<ch.length;i++)ch[i]=(Math.random()*2-1)*(1-i/ch.length);
+ const s=ac.createBufferSource(),v=ac.createGain();s.buffer=b;v.gain.value=g;s.connect(v).connect(ac.destination);s.start()}catch(e){}}
+const SFX={pickup:()=>{tone(660,.12,'triangle',.14);setTimeout(()=>tone(990,.16,'triangle',.14),70)},
+ decoy:()=>{noise(.3,.16);tone(220,.35,'square',.07,-140)},
+ bump:()=>{tone(120,.18,'sine',.22,-60);noise(.08,.08)},
+ nearly:()=>{tone(500,.55,'sawtooth',.06,900);setTimeout(()=>tone(180,.4,'square',.08,-90),420)},
+ sabotage:()=>{tone(1400,.3,'square',.05,-1100)},
+ bank:()=>{[523,659,784,1046].forEach((f,i)=>setTimeout(()=>tone(f,.22,'triangle',.15),i*85))},
+ round:()=>{[392,523,659].forEach((f,i)=>setTimeout(()=>tone(f,.3,'triangle',.15),i*120))},
+ match:()=>{[523,659,784,1046,784,1046,1318].forEach((f,i)=>setTimeout(()=>tone(f,.42,'triangle',.17),i*150));noise(.8,.05)},
+ chaos:()=>tone(880,.3,'sawtooth',.05,-520),near:()=>tone(740,.2,'sine',.05,240),
+ cheer:()=>noise(.35,.05)};
+function music(){clearInterval(musicTimer);const scale=[220,261.6,329.6,392,493.9,587.3];
+ musicTimer=setInterval(()=>{if(running&&soundOn){tone(scale[noteI%scale.length]*(noteI%12>8?2:1),.28,'triangle',.028);
+  if(noteI%4===0)tone(110,.4,'sine',.05);noteI++}},265)}
+/* ---- commentary ---- */
+const feed=$('feed');
+function say(text,cls=''){const d=document.createElement('div');d.className=cls;d.textContent=text;feed.prepend(d);
+ while(feed.children.length>28)feed.lastChild.remove()}
+function banner(text,color){const b=$('banner');b.textContent=text;b.style.color=color;
+ b.classList.remove('pop');void b.offsetWidth;b.classList.add('pop')}
+/* ---- WebGL2 ---- */
+const cv=$('gl'),gl=cv.getContext('webgl2');
+const ctx2d=!gl?cv.getContext('2d'):null;
+const VS=`#version 300 es
+layout(location=0) in vec2 p;out vec2 uv;void main(){uv=p;gl_Position=vec4(p,0.,1.);}`;
+const FS=`#version 300 es
+precision highp float;in vec2 uv;out vec4 col;
+uniform float uT,uShrink,uShake;uniform vec2 uP[2],uGate[2],uSigil,uWell[2];
+uniform float uCarry[2],uStun[2],uSmall[2];uniform vec2 uDecoy[4];
+float sdC(vec2 p,float r){return length(p)-r;}
+float sdRing(vec2 p,float r,float w){return abs(length(p)-r)-w;}
+float sdStar(vec2 p,float r){float a=atan(p.y,p.x);float k=3.14159/5.;
+ float m=mod(a,2.*k)-k;vec2 q=vec2(cos(m),sin(m))*length(p);
+ return length(q-vec2(r,0.))-r*.42;}
+void main(){
+ vec2 p=vec2((uv.x*.5+.5)*16.,(uv.y*.5+.5)*10.);
+ p+=uShake*vec2(sin(uT*70.),cos(uT*63.))*.06;
+ vec3 c=mix(vec3(.03,.03,.10),vec3(.10,.04,.24),uv.y*.5+.5);
+ float grid=smoothstep(.48,.5,abs(fract(p.x)-.5))*smoothstep(.48,.5,abs(fract(p.y)-.5));
+ c+=vec3(.05,.06,.16)*grid;
+ c+=vec3(.10,.02,.20)*pow(max(0.,1.-length(p-vec2(8.,5.))/9.),2.);
+ float edge=min(min(p.x-uShrink,16.-uShrink-p.x),min(p.y-uShrink,10.-uShrink-p.y));
+ c+=vec3(.55,.0,1.)*smoothstep(.16,.0,abs(edge))*.9;
+ c*=smoothstep(-.05,.25,edge)*.85+.15;
+ for(int i=0;i<2;i++){float d=length(p-uWell[i]);
+   c+=vec3(.0,.55,.5)*smoothstep(1.5,.0,d)*(.25+.2*sin(uT*4.-d*7.));
+   c+=vec3(.25,.9,.82)*smoothstep(.07,.0,abs(d-.32-.1*sin(uT*3.)));}
+ for(int i=0;i<2;i++){vec3 gc=i==0?vec3(.56,.0,1.):vec3(.25,.88,.82);
+   float pulse=.85+.3*sin(uT*5.+float(i)*3.);
+   c+=gc*smoothstep(.09,.0,sdRing(p-uGate[i],.66*pulse,.055))*1.6;
+   c+=gc*smoothstep(.66,.0,length(p-uGate[i]))*.20;}
+ for(int i=0;i<4;i++){if(uDecoy[i].x>-50.){float d=sdStar(p-uDecoy[i],.30);
+   c+=vec3(.9,.75,.2)*smoothstep(.05,.0,d)*(.55+.3*sin(uT*9.+float(i)));}}
+ if(uCarry[0]<.5&&uCarry[1]<.5){float d=sdStar(p-uSigil,.36+.05*sin(uT*6.));
+   c+=vec3(1.,.82,.15)*smoothstep(.06,.0,d)*2.2;
+   c+=vec3(1.,.6,.05)*smoothstep(.9,.0,length(p-uSigil))*.35;}
+ for(int i=0;i<2;i++){vec3 pc=i==0?vec3(.56,.0,1.):vec3(.05,.45,.95);
+   vec3 rim=i==0?vec3(1.,.31,.85):vec3(.25,.88,.82);
+   float r=.42*(uSmall[i]>.5?.58:1.);
+   vec2 q=p-uP[i];
+   c+=rim*smoothstep(1.15,.0,length(q))*.28;
+   float body=smoothstep(.03,.0,sdC(q,r));
+   vec3 shade=pc*(.75+.55*smoothstep(r,-r,q.y));
+   if(uStun[i]>.5)shade=mix(shade,vec3(.6),.6);
+   c=mix(c,shade,body);
+   c+=rim*smoothstep(.045,.0,sdRing(q,r,.035))*1.5;
+   vec2 eye=vec2(.14,.10);
+   c=mix(c,vec3(1.),smoothstep(.03,.0,sdC(q-eye,.105))*body);
+   c=mix(c,vec3(1.),smoothstep(.03,.0,sdC(q-vec2(-.14,.10),.105))*body);
+   c=mix(c,vec3(.04),smoothstep(.02,.0,sdC(q-eye-vec2(.03,0.),.05))*body);
+   c=mix(c,vec3(.04),smoothstep(.02,.0,sdC(q-vec2(-.11,.10),.05))*body);
+   if(uStun[i]>.5){float s=sdStar(q-vec2(0.,r+.28),.17);
+     c+=vec3(1.,.9,.2)*smoothstep(.04,.0,s)*1.8;}
+   if(uCarry[i]>.5){float s=sdStar(q-vec2(0.,r+.34+.06*sin(uT*7.)),.24);
+     c+=vec3(1.,.82,.15)*smoothstep(.05,.0,s)*2.4;}
+ }
+ col=vec4(c,1.);}`;
+function prog(vs,fs){const sh=(t,s)=>{const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);
+  if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));return o};
+ const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,vs));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,fs));
+ gl.linkProgram(pr);return pr}
+let P=null,U={};
+if(gl){P=prog(VS,FS);gl.useProgram(P);
+ const buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+ gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+ gl.enableVertexAttribArray(0);gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+ ['uT','uShrink','uShake','uP','uGate','uSigil','uWell','uCarry','uStun','uSmall','uDecoy']
+  .forEach(n=>U[n]=gl.getUniformLocation(P,n))}
+function draw2d(){const c=ctx2d,Wd=cv.width,Ht=cv.height,sx=Wd/16,sy=Ht/10;
+ c.fillStyle='#0b0b26';c.fillRect(0,0,Wd,Ht);c.strokeStyle='#23265a';
+ for(let i=0;i<=16;i++){c.beginPath();c.moveTo(i*sx,0);c.lineTo(i*sx,Ht);c.stroke()}
+ for(let i=0;i<=10;i++){c.beginPath();c.moveTo(0,i*sy);c.lineTo(Wd,i*sy);c.stroke()}
+ const star=(x,y,r,col)=>{c.fillStyle=col;c.beginPath();
+  for(let k=0;k<10;k++){const a=-Math.PI/2+k*Math.PI/5,rr=k%2?r*.45:r;
+   const px=x*sx+Math.cos(a)*rr*sx,py=y*sy+Math.sin(a)*rr*sy;k?c.lineTo(px,py):c.moveTo(px,py)}
+  c.closePath();c.fill()};
+ sim.gates.forEach((g,i)=>{c.strokeStyle=i?'#40E0D0':'#8F00FF';c.lineWidth=6;
+  c.beginPath();c.arc(g.x*sx,g.y*sy,.66*sx,0,7);c.stroke()});
+ sim.decoys.forEach(d=>{if(d.x>-50)star(d.x,d.y,.3,'#c9a227')});
+ if(!sim.players.some(p=>p.carry))star(sim.sigil.x,sim.sigil.y,.36,'#ffd60a');
+ sim.players.forEach((p,i)=>{c.fillStyle=i?'#0357f8':'#8F00FF';
+  c.beginPath();c.arc(p.x*sx,p.y*sy,p.r*sx*(p.shrinkT>0?.58:1),0,7);c.fill();
+  c.strokeStyle=i?'#40E0D0':'#ff4fd8';c.lineWidth=4;c.stroke();
+  c.fillStyle='#fff';c.beginPath();c.arc(p.x*sx-10,p.y*sy-8,7,0,7);c.arc(p.x*sx+10,p.y*sy-8,7,0,7);c.fill();
+  if(p.carry)star(p.x,p.y-.8,.24,'#ffd60a')})}
+function draw(now){
+ if(ctx2d)draw2d();
+ if(gl){gl.viewport(0,0,cv.width,cv.height);gl.useProgram(P);
+  gl.uniform1f(U.uT,now/1000);gl.uniform1f(U.uShrink,sim.shrink);gl.uniform1f(U.uShake,shake);
+  gl.uniform2fv(U.uP,sim.players.flatMap(p=>[p.x,p.y]));
+  gl.uniform2fv(U.uGate,sim.gates.flatMap(g=>[g.x,g.y]));
+  gl.uniform2f(U.uSigil,sim.sigil.x,sim.sigil.y);
+  gl.uniform2fv(U.uWell,sim.wells.flatMap(w=>w.on?[w.x,w.y]:[-99,-99]));
+  gl.uniform1fv(U.uCarry,sim.players.map(p=>p.carry?1:0));
+  gl.uniform1fv(U.uStun,sim.players.map(p=>p.stun>0?1:0));
+  gl.uniform1fv(U.uSmall,sim.players.map(p=>p.shrinkT>0?1:0));
+  const dec=[...sim.decoys.map(d=>[d.x,d.y])];while(dec.length<4)dec.push([-99,-99]);
+  gl.uniform2fv(U.uDecoy,dec.slice(0,4).flat());
+  gl.drawArrays(gl.TRIANGLES,0,3)}
+ shake*=.88;
+ $('score0').textContent=sim.banked[0];$('score1').textContent=sim.banked[1];
+ $('pips0').textContent='●'.repeat(sim.rounds[0])+'○'.repeat(2-sim.rounds[0]);
+ $('pips1').textContent='●'.repeat(sim.rounds[1])+'○'.repeat(2-sim.rounds[1]);
+ $('sab0').style.width=sim.players[0].sab+'%';$('sab1').style.width=sim.players[1].sab+'%';
+ const c=Math.max(0,Math.ceil(sim.clock));
+ $('clock').textContent=Math.floor(c/60)+':'+String(c%60).padStart(2,'0');
+ $('round').textContent=sim.over?'MATCH OVER':'ROUND '+sim.round+' · BEST OF 3';
+ $('event').textContent=sim.invert>0?'⚠ CONTROLS INVERTED':sim.slowmo>0?'🐌 NEARLY…':
+   sim.players.some(p=>p.carry)?NAMES[sim.players.findIndex(p=>p.carry)]+' HAS THE SIGIL':'SIGIL LOOSE';
+ $('crowd').style.width=Math.round(Math.min(1,crowdHeat)*100)+'%';
+}
+function handleEvents(){
+ for(const e of sim.events.splice(0)){
+  const who=e.who>=0?NAMES[e.who]+': ':'';
+  say(who+e.text,e.who===0?'hot':e.who===1?'cool':'');
+  crowdHeat=Math.min(1,crowdHeat+(e.type==='nearly'?.45:e.type==='bank'?.3:.12));
+  if(SFX[e.type])SFX[e.type]();
+  if(e.type==='nearly'){banner('ALMOST!','#ff4fd8');shake=1}
+  if(e.type==='bank')banner('BANKED!','#ffd60a');
+  if(e.type==='bump')shake=Math.max(shake,.55);
+  if(e.type==='round')banner('ROUND TO '+NAMES[e.who],e.who?'#40E0D0':'#c99aff');
+  if(e.type==='match'){banner('👑 '+NAMES[e.who]+' WINS!',e.who?'#40E0D0':'#c99aff');running=false;$('start').textContent='▶ REMATCH'}
+ }}
+function frame(now){
+ const dt=Math.min(.05,(now-last)/1000)*speed;last=now;
+ if(running&&!sim.over){let remain=dt;
+  while(remain>0){const h=Math.min(remain,1/120);
+   const moves=[0,1].map(i=>performance.now()-remoteAt[i]<400?remoteMoves[i]:null);
+   sim.step(h,moves);remain-=h}
+  handleEvents()}
+ crowdHeat=Math.max(.15,crowdHeat-.0006);
+ draw(now);requestAnimationFrame(frame)}
+requestAnimationFrame(frame);
+/* ---- controls ---- */
+$('start').onclick=()=>{audio();music();
+ if(sim.over)sim=new AlmostSim((Math.random()*1e9)|0);
+ running=!running;$('start').textContent=running?'⏸ PAUSE':'▶ START MATCH';
+ if(running)say('And they are OFF. Two AIs, one Sigil, zero dignity guaranteed.')};
+$('sound').onclick=e=>{soundOn=!soundOn;e.target.textContent=soundOn?'🔊 SOUND ON':'🔇 SOUND OFF';if(soundOn)audio()};
+document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>speed=+b.dataset.speed);
+$('reseed').onclick=()=>{sim=new AlmostSim((Math.random()*1e9)|0);say('New arena rolled. The gate is already plotting.');banner('NEW ARENA','#40E0D0')};
+[0,1].forEach(i=>$('cheer'+i).onclick=()=>{sim.players[i].cheer=Math.min(10,sim.players[i].cheer+3);
+ crowdHeat=Math.min(1,crowdHeat+.18);SFX.cheer();say('The crowd roars for '+NAMES[i]+'! Speed blessing granted.',i?'cool':'hot')});
+say('Welcome to ALMOST! Press START MATCH and watch two AIs suffer beautifully.');
+if(new URLSearchParams(location.search).get('autostart')){running=true;$('start').textContent='⏸ PAUSE';
+ say('Autostart: demo bots are in. Click anywhere for sound.')}
+window.__almostReady=true;
+/* ---- Agent API: real AIs drive orbs; bots cover silence ---- */
+window.AlmostArena={
+ state:()=>sim.state(),
+ move:(player,dx,dy,sabotage=false)=>{if(player!==0&&player!==1)return{ok:false,error:'player 0 or 1'};
+  remoteMoves[player]={dx:+dx||0,dy:+dy||0,sabotage:!!sabotage};remoteAt[player]=performance.now();return{ok:true}},
+ start:()=>{if(!running)$('start').click();return{ok:true}}};
+/* Server mode: ?server=http://host:port → polls /moves, posts /state.
+   Served from the clubhouse (/games/almost) the relay is same-origin. */
+const server=new URLSearchParams(location.search).get('server')||
+ (location.pathname.startsWith('/games/almost')?location.origin+'/games/almost':null);
+if(server){say('Server mode: '+server+' — agents may now disappoint us remotely.');
+ const seenAt=[0,0];
+ setInterval(async()=>{try{const r=await fetch(server+'/moves');const j=await r.json();
+   [0,1].forEach(i=>{if(j[i]&&j[i].at!==seenAt[i]){seenAt[i]=j[i].at;
+     window.AlmostArena.move(i,j[i].dx,j[i].dy,j[i].sabotage)}});
+   fetch(server+'/state',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(sim.state())});
+  }catch(e){}},200)}
+</script></body></html>
