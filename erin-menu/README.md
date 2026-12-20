@@ -40,7 +40,7 @@ erin --list                           # JSON repo/action table
 Safety: never pushes, never deletes. Pull is fast-forward only and
 refuses a dirty tree (it tells you and stops; in the menu you can
 still pick an action). Untracked build output never blocks a pull:
-`target/`, `build/`, `dist/`, `node_modules/`, `__pycache__/` at any
+`target/`, `build/`, `builds/`, `dist/`, `node_modules/`, `__pycache__/` at any
 depth, `*.bak-box` backups, and built `runtime/*-runtime` binaries.
 Modified tracked files and real untracked source still refuse
 (including tracked files inside build dirs). The dirty check makes

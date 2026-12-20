@@ -9,7 +9,7 @@
 # Safety rules baked in:
 #   - never pushes, never deletes
 #   - pull is fast-forward only; dirty tree or diverged branch = refuse + report
-#     (untracked build output — target/, build/, dist/, node_modules/,
+#     (untracked build output — target/, build/, builds/, dist/, node_modules/,
 #     __pycache__/ at any depth, *.bak-box backups, and built
 #     runtime/*-runtime binaries — never blocks; modified tracked files
 #     and real untracked source files still do)
@@ -415,7 +415,8 @@ EOF2
 }
 
 # Untracked build output never blocks a pull: target/ & friends at any
-# depth (pluto's target/ refused a pull on-box 2026-12-19), *.bak-box
+# depth (pluto's target/ refused a pull on-box 2026-12-19; builds/
+# added for rustv's built kernel in builds/), *.bak-box
 # backups (rustos initramfs .bak-box copies blocked pull-all the same
 # day), and built runtime/*-runtime binaries (tok-ui's
 # runtime/tok-ui-runtime). Deliberately narrow: arbitrary untracked
@@ -423,7 +424,8 @@ EOF2
 # untracked source files.
 is_build_artifact() { # path
   case "/$1" in
-    */target|*/target/*|*/build|*/build/*|*/dist|*/dist/*|\
+    */target|*/target/*|*/build|*/build/*|*/builds|*/builds/*|\
+    */dist|*/dist/*|\
     */node_modules|*/node_modules/*|*/__pycache__|*/__pycache__/*) return 0 ;;
     *.bak-box|*.bak-box/*) return 0 ;;
     */runtime/*-runtime)
@@ -452,7 +454,8 @@ blocking_status() { # dir -> porcelain lines that block a pull
     git -C "$1" status --porcelain --untracked-files=no
     git -C "$1" status --porcelain --untracked-files=all -- . \
       ':(exclude,glob)**/target/**' ':(exclude,glob)**/build/**' \
-      ':(exclude,glob)**/dist/**' ':(exclude,glob)**/node_modules/**' \
+      ':(exclude,glob)**/builds/**' ':(exclude,glob)**/dist/**' \
+      ':(exclude,glob)**/node_modules/**' \
       ':(exclude,glob)**/__pycache__/**' \
       ':(exclude,glob)**/*.bak-box' ':(exclude,glob)**/*.bak-box/**' \
       ':(exclude,glob)**/runtime/*-runtime' \

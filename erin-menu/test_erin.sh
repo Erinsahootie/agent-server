@@ -80,14 +80,19 @@ fi
 
 # .bak-box backups (file + dir contents) and built runtime binary
 # untracked -> pull succeeds (rustos/tok-ui pull-all blockers 2026-12-19)
-mkdir -p "$tmp/pluto/rust-init/initramfs.bak-box" "$tmp/pluto/runtime"
+mkdir -p "$tmp/pluto/rust-init/initramfs.bak-box" "$tmp/pluto/runtime" \
+  "$tmp/pluto/builds" "$tmp/pluto/crates/y/builds"
 echo bak > "$tmp/pluto/rust-init/initramfs.cpio.bak-box"
 echo bak > "$tmp/pluto/rust-init/initramfs.bak-box/rootfs.cpio"
 echo bin > "$tmp/pluto/runtime/tok-ui-runtime"
+# builds/ (plural) untracked -> pull succeeds (rustv built kernel
+# builds/rustv-fresh-kernel-m8 blocked pull-all 2026-12-19)
+echo kernel > "$tmp/pluto/builds/rustv-fresh-kernel-m8"
+echo kernel > "$tmp/pluto/crates/y/builds/kernel"
 if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
-  echo "bak-box + runtime-binary pull ok"
+  echo "bak-box + runtime-binary + builds pull ok"
 else
-  echo "FAIL: .bak-box/runtime-binary tree blocked pull"; fail=1
+  echo "FAIL: .bak-box/runtime-binary/builds tree blocked pull"; fail=1
 fi
 
 # modified tracked file still refused, and refusal lists only blockers
@@ -105,7 +110,7 @@ case "$out" in
   *"target/"*) echo "FAIL: refusal lists ignored target/: $out"; fail=1 ;;
 esac
 case "$out" in
-  *"bak-box"*|*"tok-ui-runtime"*) echo "FAIL: refusal lists ignored junk: $out"; fail=1 ;;
+  *"bak-box"*|*"tok-ui-runtime"*|*"builds/"*) echo "FAIL: refusal lists ignored junk: $out"; fail=1 ;;
 esac
 
 # narrowness: a *-runtime nested deeper than runtime/ still blocks
@@ -149,6 +154,18 @@ out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: tracke
 case "$out" in
   *"target/keep.txt"*) echo "tracked-in-target refusal ok" ;;
   *) echo "FAIL: refusal missing target/keep.txt: $out"; fail=1 ;;
+esac
+# tracked file modified inside builds/ still blocks (tracked pass has
+# no artifact excludes)
+git -C "$tmp/pluto" checkout -q -- target/keep.txt
+echo keep > "$tmp/pluto/builds/keep.txt"
+git -C "$tmp/pluto" add -f builds/keep.txt
+git -C "$tmp/pluto" -c user.email=t@t -c user.name=t commit -q -m keep-builds
+echo changed >> "$tmp/pluto/builds/keep.txt"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: tracked change in builds/ not refused"; fail=1; }
+case "$out" in
+  *"builds/keep.txt"*) echo "tracked-in-builds refusal ok" ;;
+  *) echo "FAIL: refusal missing builds/keep.txt: $out"; fail=1 ;;
 esac
 rm -rf "$tmp"
 
