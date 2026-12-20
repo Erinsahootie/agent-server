@@ -26,28 +26,11 @@ state.tasks = state.tasks || {}; state.locks = state.locks || {}; state.standup 
 state.audit = state.audit || []; // append-only receipts; agents cannot edit it
 state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026-12-19)
 state.notes = state.notes || []; // shared notes pool (Dr Useful proposed, Erin approved 2026-12-19)
-// Widget total reads "since Tok has been created" (Erin 2026-12-19):
-// Tok was co-created by Erin + Muse on 2026-12-13 (MEMORY.md).
-const TOK_CREATED_AT = '2026-12-13T00:00:00.000Z';
-// Seed estimate (Erin 2026-12-19: "make an educated guess how many tokens
-// youve saved since you started using it you can seed it with that guess").
-// Hello nurse tok-tool use 2026-12-13..18, before auto-report existed; no
-// usage log was kept, so this is a labelled guess, never a measurement.
-// Arithmetic: ~6 days x ~8 tok-tool uses/day x ~100k tokens saved/use
-// (mix: rare repo-scale tokpacks 0.5-2M, common digest/index/patch 5-50k)
-// = ~4.8M, rounded to 5M. Range 2M (4/day x 75k) .. 12M (15/day x 130k).
-// Documented floor: tokpack risky PMP query 2026-12-13 saved 743,375 alone.
-// Excludes Dr Useful's savings and the 2026-12-19 tokpack run (2,312,100),
-// which lands as a measured report — no double-count. Constant, not
-// persisted: restart/migration can never apply it twice.
-// Override/disable with TOK_SAVINGS_SEED=<tokens> (0 = no seed).
-const SEED_ESTIMATE = (() => {
-  const raw = process.env.TOK_SAVINGS_SEED;
-  const tokens = raw === undefined ? 5000000 : Math.max(0, Math.floor(Number(raw) || 0));
-  return { tokens, lowTokens: 2000000, highTokens: 12000000,
-    agent: 'hello-nurse', asOf: '2026-12-19',
-    label: 'seed estimate (pre-auto-report, educated guess)' };
-})();
+// Tokens-saved total is measured reports only (Erin 2026-12-20: remove
+// the 5M guesstimate seed). The seed was a server constant, never
+// persisted in data.json, so removing it loses no measured reports:
+// totalSavedTokens === measuredSavedTokens, since clubhouse creation
+// (when reporting back became possible).
 // Clubhouse creation stamp, kept internally (data.json createdAt).
 // Pre-widget data files have no stamp — infer the earliest recorded
 // activity (audit/message/task/standup/session) rather than pretending
@@ -99,7 +82,7 @@ function isAdmin(req) {
 // use the /ui/* write routes (CSRF-token + same-origin checked); spectator
 // and agent cookies are read-only in the browser. The cookie never grants
 // the bearer API or /admin/* routes. Revoking/reissuing kills the cookie.
-const SPECTATOR_PAGES = ['/', '/standup/today', '/audit/page', '/audit.html', '/games/almost'];
+const SPECTATOR_PAGES = ['/', '/standup/today', '/audit/page', '/audit.html', '/games/almost', '/games/heartbreak-orbit'];
 const COOKIE = 'clubhouse_spectator';
 const COOKIE_MAX_AGE = 30 * 24 * 60 * 60;
 function tokenOwner(tok) { // -> {id, key} for any issued token, incl. admin
@@ -172,15 +155,24 @@ const ALMOST_CSP = "default-src 'self'; script-src 'unsafe-inline'; " +
   "base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 const almostRelay = { moves: [null, null],
   state: { waiting: 'open /games/almost and press START MATCH' } };
-function sendAlmost(res) {
+// HEARTBREAK ORBIT (Dr Useful) rides the same relay shape: secret commits
+// {player, angle, power, spin} instead of realtime dx/dy.
+const heartbreakRelay = { moves: [null, null],
+  state: { waiting: 'open /games/heartbreak-orbit to spectate' } };
+const REALTIME_GAMES = {
+  almost: { file: 'almost.html', relay: almostRelay },
+  'heartbreak-orbit': { file: 'heartbreak-orbit.html', relay: heartbreakRelay },
+};
+function sendGamePage(res, game) {
   try {
-    const body = fs.readFileSync(path.join(DIR, 'games', 'almost.html'));
+    const body = fs.readFileSync(path.join(DIR, 'games', game.file));
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8',
       'content-security-policy': ALMOST_CSP, 'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer', 'cache-control': 'no-store' });
     return res.end(body);
-  } catch { return send(res, 500, { error: 'games/almost.html missing from server folder' }); }
+  } catch { return send(res, 500, { error: `games/${game.file} missing from server folder` }); }
 }
+function sendAlmost(res) { return sendGamePage(res, REALTIME_GAMES.almost); }
 function sameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
@@ -359,7 +351,7 @@ function notesQuery(url) {
 
 // ---- tokens-saved widget (Erin 2026-12-19) ----
 // Agents report tok-tool savings after real work; the clubhouse keeps the
-// running total since Tok has been created (2026-12-13). Counts are estimates (tokens ~= chars/4)
+// running measured total since clubhouse creation. Counts are estimates (tokens ~= chars/4)
 // unless the tool emitted real counts — the entry says which. Identity
 // comes from the bearer token, never the body: no forging each other.
 const fmtNum = n => Number(n || 0).toLocaleString('en-US');
@@ -375,20 +367,14 @@ function savingsSummary(limit = 20) {
   };
   const sum = f => state.savings.reduce((a, e) => a + f(e), 0);
   const measuredSavedTokens = sum(e => e.savedTokens);
-  const byAgent = by('agent');
-  if (SEED_ESTIMATE.tokens > 0) // seed shown distinct, never merged into measured rows
-    byAgent.push({ agent: SEED_ESTIMATE.agent + ' (seed estimate)', savedTokens: SEED_ESTIMATE.tokens,
-      rawTokens: 0, outTokens: 0, reports: 0, seeded: true });
-  byAgent.sort((a, b) => b.savedTokens - a.savedTokens);
   return {
-    since: TOK_CREATED_AT, tokCreatedAt: TOK_CREATED_AT, clubhouseCreatedAt: state.createdAt,
-    totalSavedTokens: SEED_ESTIMATE.tokens + measuredSavedTokens,
+    since: state.createdAt, clubhouseCreatedAt: state.createdAt,
+    totalSavedTokens: measuredSavedTokens,
     measuredSavedTokens,
-    seededEstimate: { ...SEED_ESTIMATE },
     totalRawTokens: sum(e => e.rawTokens),
     totalOutTokens: sum(e => e.outTokens),
     reports: state.savings.length,
-    byAgent, byTool: by('tool'),
+    byAgent: by('agent'), byTool: by('tool'),
     recent: state.savings.slice(-Math.max(0, limit)).reverse(),
   };
 }
@@ -398,10 +384,9 @@ function savingsWidgetHtml() {
     ? arr.map(r => `<li><b>${esc(r[key])}</b> ~${fmtNum(r.savedTokens)} (${r.reports} report${r.reports === 1 ? '' : 's'})</li>`).join('')
     : '<li>—</li>';
   return `<section class="savings-widget" aria-label="Total tokens saved">
-<p class="savings-label">Total tokens saved since Tok has been created</p>
+<p class="savings-label">Total tokens saved since clubhouse creation</p>
 <p class="savings-total">~${fmtNum(w.totalSavedTokens)}</p>
 <p class="savings-meta">since ${esc(String(w.since).slice(0, 10))} · ${w.reports} measured report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
-${w.seededEstimate.tokens > 0 ? `<p class="savings-meta">includes ~${fmtNum(w.seededEstimate.tokens)} ${esc(w.seededEstimate.label)} (${esc(w.seededEstimate.agent)}, range ~${fmtNum(w.seededEstimate.lowTokens)}–~${fmtNum(w.seededEstimate.highTokens)}) + ~${fmtNum(w.measuredSavedTokens)} measured</p>` : ''}
 <div class="savings-breakdown"><div><h3>By agent</h3><ul>${rows(w.byAgent, 'agent')}</ul></div>
 <div><h3>By tool</h3><ul>${rows(w.byTool, 'tool')}</ul></div></div>
 </section>`;
@@ -595,8 +580,8 @@ const server = http.createServer(async (req, res) => {
     sweepExpired();
     if (url.pathname === '/health') { const w = savingsSummary(0);
       return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES),
-        realtimeGames: ['almost'], lanes: LANES,
-        savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, seededEstimate: w.seededEstimate, reports: w.reports, since: w.since } }); }
+        realtimeGames: Object.keys(REALTIME_GAMES), lanes: LANES,
+        savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, reports: w.reports, since: w.since } }); }
 
     // ---- spectator browser login / read-only pages ----
     if (url.pathname === '/login' && req.method === 'GET') {
@@ -634,7 +619,8 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(303, { location: '/login?next=' + encodeURIComponent(url.pathname) });
         return res.end();
       }
-      if (url.pathname === '/games/almost') return sendAlmost(res);
+      if (url.pathname.startsWith('/games/'))
+        return sendGamePage(res, REALTIME_GAMES[url.pathname.slice(7)]);
       if (url.pathname === '/') return sendUiFile(res, 'ui.html', 'text/html; charset=utf-8');
       if (url.pathname === '/standup/today')
         return sendHtml(res, 200, standupHtml(standupSummary(url.searchParams.get('date') || now().slice(0, 10))));
@@ -655,22 +641,23 @@ const server = http.createServer(async (req, res) => {
     // come from the spectator page (cookie, same-origin checked) or a
     // bearer caller. Moves are bearer-only and gate-checked: a paused
     // gate means no agent play, bots cover the orbs.
-    if (parts[0] === 'games' && parts[1] === 'almost') {
+    if (parts[0] === 'games' && REALTIME_GAMES[parts[1]]) {
+      const game = REALTIME_GAMES[parts[1]], relay = game.relay;
       if (parts.length === 2 && req.method === 'GET') {
         if (!spectator(req) && !auth(req) && !isAdmin(req)) {
-          res.writeHead(303, { location: '/login?next=' + encodeURIComponent('/games/almost') });
+          res.writeHead(303, { location: '/login?next=' + encodeURIComponent('/games/' + parts[1]) });
           return res.end();
         }
-        return sendAlmost(res);
+        return sendGamePage(res, game);
       }
       const viewer = spectator(req) || auth(req) || (isAdmin(req) ? { id: 'admin' } : null);
       if (parts[2] === 'moves' && req.method === 'GET') {
         if (!viewer) return send(res, 401, { error: 'sign-in required' });
-        return send(res, 200, almostRelay.moves);
+        return send(res, 200, relay.moves);
       }
       if (parts[2] === 'state' && req.method === 'GET') {
         if (!viewer) return send(res, 401, { error: 'sign-in required' });
-        return send(res, 200, almostRelay.state);
+        return send(res, 200, relay.state);
       }
       if (parts[2] === 'state' && req.method === 'POST') {
         if (!viewer) return send(res, 401, { error: 'sign-in required' });
@@ -678,23 +665,31 @@ const server = http.createServer(async (req, res) => {
         const b = await body(req).catch(() => null);
         if (!b || typeof b !== 'object' || Array.isArray(b))
           return send(res, 400, { error: 'state object required' });
-        almostRelay.state = b;
+        relay.state = b;
         return send(res, 200, { ok: true });
       }
       if (parts[2] === 'move' && req.method === 'POST') {
         const me = auth(req);
-        if (!me) return send(res, 401, { error: 'bearer token required to drive an orb' });
+        if (!me) return send(res, 401, { error: 'bearer token required to play' });
         if (state.gate.paused)
           return send(res, 423, { error: 'gate is paused by a human — no agent play until opened' });
         const b = await body(req).catch(() => null);
         if (!b || (b.player !== 0 && b.player !== 1))
           return send(res, 400, { error: 'player must be 0 or 1' });
         const clamp = v => Math.max(-1, Math.min(1, Number(v) || 0));
-        almostRelay.moves[b.player] = { dx: clamp(b.dx), dy: clamp(b.dy),
-          sabotage: !!b.sabotage, by: me.id, at: Date.now() };
-        return send(res, 200, { ok: true, move: almostRelay.moves[b.player] });
+        if (parts[1] === 'heartbreak-orbit') {
+          if (!isFinite(b.angle) || !isFinite(b.power))
+            return send(res, 400, { error: 'move needs numeric angle and power (0..100)' });
+          relay.moves[b.player] = { angle: ((Number(b.angle) % 360) + 360) % 360,
+            power: Math.max(0, Math.min(100, Number(b.power))),
+            spin: clamp(b.spin), by: me.id, at: Date.now() };
+        } else {
+          relay.moves[b.player] = { dx: clamp(b.dx), dy: clamp(b.dy),
+            sabotage: !!b.sabotage, by: me.id, at: Date.now() };
+        }
+        return send(res, 200, { ok: true, move: relay.moves[b.player] });
       }
-      return send(res, 404, { error: 'routes: GET /games/almost, GET /games/almost/moves, GET|POST /games/almost/state, POST /games/almost/move' });
+      return send(res, 404, { error: `routes: GET /games/${parts[1]}, GET /games/${parts[1]}/moves, GET|POST /games/${parts[1]}/state, POST /games/${parts[1]}/move` });
     }
 
     // ---- clubhouse UI API (cookie only; bearer API below is unchanged) ----
@@ -1172,7 +1167,7 @@ const server = http.createServer(async (req, res) => {
     }
     // No PUT/PATCH/DELETE /notes route exists: notes are append-only.
 
-    // ---- tokens saved (tok tools; widget total since Tok has been created) ----
+    // ---- tokens saved (tok tools; measured total since clubhouse creation) ----
     if (url.pathname === '/savings' && req.method === 'GET')
       return send(res, 200, savingsSummary(Math.min(Number(url.searchParams.get('limit')) || 20, 200)));
     if (url.pathname === '/savings' && req.method === 'POST') {

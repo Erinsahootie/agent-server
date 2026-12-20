@@ -489,11 +489,9 @@ interface:
   what with intent + base SHA + TTL left, revoke a claim.
 - **Lane locks**: who holds what, revoke if needed.
 - **Tokens saved widget**: the big number — total tokens the tok
-  tools have saved since Tok has been created (2026-12-13), with per-agent
-  and per-tool breakdown. Also on the standup page. It starts seeded at
-  ~5,000,000, labelled *seed estimate (pre-auto-report, educated guess)*
-  for Hello nurse's 2026-12-13..18 use before auto-report existed
-  (range ~2M–~12M); measured reports add on top and stay separate.
+  tools have saved since clubhouse creation, with per-agent
+  and per-tool breakdown. Also on the standup page. Measured reports
+  only — no guesstimate seed (removed 2026-12-20).
 - **Standup**: priorities/plans/pushes/blockers; post your
   priorities for the day.
 - **Game sessions**: see pending sessions, approve play.

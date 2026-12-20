@@ -1,4 +1,4 @@
-// Tokens-saved widget: structured POST /savings, total since Tok has been created (2026-12-13),
+// Tokens-saved widget: structured POST /savings, measured total since clubhouse creation (no seed),
 // per-agent/per-tool breakdown, spectator read, no forging, restart-safe.
 // Run: node --test tests/
 const { test, before, after } = require('node:test');
@@ -32,7 +32,7 @@ before(async () => {
     },
   }));
   // Pre-widget data file: no createdAt, no savings — clubhouse createdAt
-  // migration infers earliest activity; widget since is Tok creation.
+  // migration infers earliest activity; widget since is clubhouse creation.
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({
     gate: { paused: true },
     rooms: { general: { id: 'general', title: 'General', allow: ['hello-nurse', 'dr-useful'] } },
@@ -46,26 +46,22 @@ before(async () => {
 });
 after(() => srv && srv.kill());
 
-test('savings: paused gate blocks agents; total starts at seed estimate since Tok has been created', async () => {
+test('savings: paused gate blocks agents; total is measured-only since clubhouse creation, no seed', async () => {
   const w = await watcher.savings(); // spectator read works while paused
-  assert.strictEqual(w.totalSavedTokens, 5000000); // seed estimate only
+  assert.strictEqual(w.totalSavedTokens, 0); // measured only, guesstimate seed removed
   assert.strictEqual(w.measuredSavedTokens, 0);
-  assert.strictEqual(w.seededEstimate.tokens, 5000000);
-  assert.strictEqual(w.seededEstimate.lowTokens, 2000000);
-  assert.strictEqual(w.seededEstimate.highTokens, 12000000);
-  assert.strictEqual(w.seededEstimate.agent, 'hello-nurse');
-  assert.match(w.seededEstimate.label, /seed estimate \(pre-auto-report, educated guess\)/);
-  assert.deepStrictEqual(w.byAgent.map(a => [a.agent, a.savedTokens, a.reports, !!a.seeded]),
-    [['hello-nurse (seed estimate)', 5000000, 0, true]]);
+  assert.strictEqual('seededEstimate' in w, false);
+  assert.strictEqual('tokCreatedAt' in w, false);
+  assert.deepStrictEqual(w.byAgent, []);
   assert.strictEqual(w.reports, 0);
-  assert.strictEqual(w.since, '2026-12-13T00:00:00.000Z'); // Tok created, not clubhouse
-  assert.strictEqual(w.tokCreatedAt, w.since);
-  assert.strictEqual(w.clubhouseCreatedAt, '2026-12-18T18:30:00.000Z'); // inferred internally
+  assert.strictEqual(w.since, '2026-12-18T18:30:00.000Z'); // clubhouse creation / reporting era
+  assert.strictEqual(w.clubhouseCreatedAt, w.since);
   await assert.rejects(
     nurse.reportSavings({ tool: 'tokpack', task: 'pluto paths', rawTokens: 1000, outTokens: 10 }),
     /423/);
   const health = await (await fetch(base + '/health')).json();
-  assert.strictEqual(health.savings.totalSavedTokens, 5000000);
+  assert.strictEqual(health.savings.totalSavedTokens, 0);
+  assert.strictEqual('seededEstimate' in health.savings, false);
   assert.strictEqual(health.savings.measuredSavedTokens, 0);
   assert.strictEqual(health.savings.since, w.since);
 });
@@ -81,7 +77,7 @@ test('savings: posts accumulate, breakdowns split, room line + audit land', asyn
   assert.strictEqual(r1.entry.agent, 'hello-nurse');
   assert.strictEqual(r1.entry.savedTokens, 30278);
   assert.strictEqual(r1.entry.estimated, true);
-  assert.strictEqual(r1.total.totalSavedTokens, 5000000 + 30278);
+  assert.strictEqual(r1.total.totalSavedTokens, 30278);
   assert.strictEqual(r1.total.measuredSavedTokens, 30278);
   assert.match(r1.message.body,
     /^tok-saved tokpack \| pluto build paths \| raw ~30,864 -> out ~586 tok est \| saved ~30,278 \(98\.1%\)$/);
@@ -89,18 +85,18 @@ test('savings: posts accumulate, breakdowns split, room line + audit land', asyn
 
   const r2 = await useful.reportSavings(
     { tool: 'tokdigest', task: 'cargo log', rawTokens: 5000, outTokens: 500, estimated: false });
-  assert.strictEqual(r2.total.totalSavedTokens, 5000000 + 30278 + 4500);
+  assert.strictEqual(r2.total.totalSavedTokens, 30278 + 4500);
   const r3 = await nurse.reportSavings(
     { tool: 'tokdigest', task: 'test log', rawTokens: 2000, outTokens: 200, postMessage: false });
   assert.strictEqual(r3.message, null);
 
   const w = await watcher.savings();
-  assert.strictEqual(w.totalSavedTokens, 5000000 + 30278 + 4500 + 1800);
+  assert.strictEqual(w.totalSavedTokens, 30278 + 4500 + 1800);
   assert.strictEqual(w.measuredSavedTokens, 30278 + 4500 + 1800);
   assert.strictEqual(w.totalRawTokens, 30864 + 5000 + 2000);
   assert.strictEqual(w.reports, 3);
   assert.deepStrictEqual(w.byAgent.map(a => [a.agent, a.savedTokens, a.reports]),
-    [['hello-nurse (seed estimate)', 5000000, 0], ['hello-nurse', 30278 + 1800, 2], ['dr-useful', 4500, 1]]);
+    [['hello-nurse', 30278 + 1800, 2], ['dr-useful', 4500, 1]]);
   assert.deepStrictEqual(w.byTool.map(t => [t.tool, t.savedTokens, t.reports]),
     [['tokpack', 30278, 1], ['tokdigest', 4500 + 1800, 2]]);
   assert.strictEqual(w.recent[0].task, 'test log');
@@ -139,15 +135,14 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   const page = await fetch(base + '/standup/today', { headers: { cookie: jar } });
   assert.strictEqual(page.status, 200);
   const html = await page.text();
-  assert.match(html, /Total tokens saved since Tok has been created/);
-  assert.match(html, /~5,036,578/);
-  assert.match(html, /seed estimate \(pre-auto-report, educated guess\)/);
-  assert.match(html, /hello-nurse \(seed estimate\)/);
-  assert.match(html, /since 2026-12-13/);
+  assert.match(html, /Total tokens saved since clubhouse creation/);
+  assert.match(html, /~36,578/);
+  assert.doesNotMatch(html, /seed estimate/);
+  assert.match(html, /since 2026-12-18/);
   assert.match(html, /hello-nurse/); assert.match(html, /tokdigest/);
 
   const ui = await (await fetch(base + '/ui/state', { headers: { cookie: jar } })).json();
-  assert.strictEqual(ui.savings.totalSavedTokens, 5000000 + 36578);
+  assert.strictEqual(ui.savings.totalSavedTokens, 36578);
   assert.strictEqual(ui.savings.measuredSavedTokens, 36578);
   assert.strictEqual(ui.me.role, 'spectator');
   const home = await (await fetch(base + '/', { headers: { cookie: jar } })).text();
@@ -159,9 +154,10 @@ test('savings: total + since survive restart', async () => {
   srv.kill(); await sleep(200); await start();
   const afterRestart = await watcher.savings();
   assert.strictEqual(afterRestart.totalSavedTokens, beforeRestart.totalSavedTokens);
-  assert.strictEqual(afterRestart.seededEstimate.tokens, 5000000, 'seed applied once, not per restart');
+  assert.strictEqual('seededEstimate' in afterRestart, false, 'no seed after restart');
+  assert.strictEqual(afterRestart.measuredSavedTokens, 36578, 'measured reports survive restart');
   assert.strictEqual(afterRestart.reports, 3);
-  assert.strictEqual(afterRestart.since, '2026-12-13T00:00:00.000Z');
+  assert.strictEqual(afterRestart.since, '2026-12-18T18:30:00.000Z');
   const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
   assert.strictEqual(data.createdAt, '2026-12-18T18:30:00.000Z');
   assert.strictEqual(data.savings.length, 3);

@@ -44,7 +44,7 @@ test('spectator page: login-gated, serves the arena with its own CSP', async () 
   assert.match(r.headers.get('content-security-policy'), /unsafe-inline/);
   assert.match(await r.text(), /ALMOST/);
   const health = await (await fetch(base + '/health')).json();
-  assert.deepStrictEqual(health.realtimeGames, ['almost']);
+  assert.deepStrictEqual(health.realtimeGames, ['almost', 'heartbreak-orbit']);
 });
 
 test('relay: gate paused blocks moves, open gate accepts + clamps, state round-trips', async () => {
