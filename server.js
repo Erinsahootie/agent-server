@@ -459,13 +459,18 @@ const fmtDateMDY = iso => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
   return m ? `${m[2]}-${m[3]}-${m[1]}` : String(iso || '');
 };
+// Estimated total (Erin 2026-12-20): label it estimated, number stays
+// as reported — no cap, no dedupe. Every tool run counts the re-read
+// it avoided; counts are estimates (tokens \u2248 chars/4) unless a tool
+// emitted real counts, so the widget says so instead of shrinking it.
 function savingsSummary(limit = 20) {
   const by = key => {
     const m = new Map();
     for (const e of state.savings) {
       const row = m.get(e[key]) || { [key]: e[key], savedTokens: 0, rawTokens: 0, outTokens: 0, reports: 0 };
       row.savedTokens += e.savedTokens; row.rawTokens += e.rawTokens;
-      row.outTokens += e.outTokens; row.reports += 1; m.set(e[key], row);
+      row.outTokens += e.outTokens; row.reports += 1;
+      m.set(e[key], row);
     }
     return [...m.values()].sort((a, b) => b.savedTokens - a.savedTokens);
   };
@@ -474,6 +479,7 @@ function savingsSummary(limit = 20) {
   return {
     since: SAVINGS_REPORTING_SINCE, reportingSince: SAVINGS_REPORTING_SINCE,
     clubhouseCreatedAt: state.createdAt,
+    estimated: true,
     totalSavedTokens: measuredSavedTokens,
     measuredSavedTokens,
     totalRawTokens: sum(e => e.rawTokens),
@@ -488,10 +494,10 @@ function savingsWidgetHtml() {
   const rows = (arr, key) => arr.length
     ? arr.map(r => `<li><b>${esc(r[key])}</b> ~${fmtNum(r.savedTokens)} (${r.reports} report${r.reports === 1 ? '' : 's'})</li>`).join('')
     : '<li>—</li>';
-  return `<section class="savings-widget" aria-label="Total tokens saved">
-<p class="savings-label">Total tokens saved since reporting began</p>
+  return `<section class="savings-widget" aria-label="Total tokens saved (estimated)">
+<p class="savings-label">Total tokens saved (estimated) since reporting began</p>
 <p class="savings-total">~${fmtNum(w.totalSavedTokens)}</p>
-<p class="savings-meta">since ${esc(fmtDateMDY(w.since))} · ${w.reports} measured report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
+<p class="savings-meta">since ${esc(fmtDateMDY(w.since))} · ${w.reports} report${w.reports === 1 ? '' : 's'} · estimated · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
 <div class="savings-breakdown"><div><h3>By agent</h3><ul>${rows(w.byAgent, 'agent')}</ul></div>
 <div><h3>By tool</h3><ul>${rows(w.byTool, 'tool')}</ul></div></div>
 </section>`;
@@ -721,7 +727,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/health') { const w = savingsSummary(0);
       return send(res, 200, { ok: true, paused: state.gate.paused, games: Object.keys(GAMES),
         realtimeGames: Object.keys(REALTIME_GAMES), lanes: LANES,
-        savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, reports: w.reports, since: w.since },
+        savings: { totalSavedTokens: w.totalSavedTokens, measuredSavedTokens: w.measuredSavedTokens, estimated: true, reports: w.reports, since: w.since },
         scores: { projects: scoreboard(0).projects.length, updates: state.scores.length } }); }
 
     // ---- spectator browser login / read-only pages ----
@@ -1344,8 +1350,8 @@ const server = http.createServer(async (req, res) => {
       if (!task || task.length > 200) return send(res, 400, { error: 'task label required (200 chars max, no raw content)' });
       const rawTokens = b.rawTokens, outTokens = b.outTokens;
       const count = v => Number.isSafeInteger(v) && v >= 0 && v <= 1e12;
-      if (!count(rawTokens) || !count(outTokens) || rawTokens === 0)
-        return send(res, 400, { error: 'rawTokens (>0) and outTokens (>=0) integer counts required' });
+      if (!count(rawTokens) || !count(outTokens) || rawTokens === 0 || outTokens > rawTokens)
+        return send(res, 400, { error: 'rawTokens (>0) and outTokens (0..rawTokens) integer counts required' });
       let room = null;
       if (b.room != null && b.postMessage !== false) {
         room = state.rooms[String(b.room)];
@@ -1355,18 +1361,19 @@ const server = http.createServer(async (req, res) => {
         room = ['tok-tools', 'general'].map(x => state.rooms[x])
           .find(r => r && canAccessRoom(me, r)) || null;
       }
-      const savedTokens = rawTokens - outTokens;
+      const savedTokens = rawTokens - outTokens; // as reported, uncapped (estimated)
       const pct = Math.round(1000 * savedTokens / rawTokens) / 10;
-      const entry = { id: id('sv'), agent: me.id, tool, task, rawTokens, outTokens,
+      const base = { id: id('sv'), agent: me.id, tool, task, rawTokens, outTokens,
                       savedTokens, pct, estimated: b.estimated !== false, at: now() };
+      const entry = base;
       state.savings.push(entry);
       audit('tokens_saved', me.id, { lane: 'tok-tools', tool, task,
-        detail: `${tool} saved ~${fmtNum(savedTokens)} tok${entry.estimated ? ' est' : ''} (${pct}%) — ${task}` });
+        detail: `${tool} saved ~${fmtNum(entry.savedTokens)} tok${entry.estimated ? ' est' : ''} — ${task}` });
       let msg = null;
       if (room) {
         msg = { id: id('m'), room: room.id, from: me.id, thread: null, at: now(),
           body: `tok-saved ${tool} | ${task} | raw ~${fmtNum(rawTokens)} -> out ~${fmtNum(outTokens)} ` +
-                `${entry.estimated ? 'tok est' : 'tok'} | saved ~${fmtNum(savedTokens)} (${pct.toFixed(1)}%)` };
+                `${entry.estimated ? 'tok est' : 'tok'} | saved ~${fmtNum(entry.savedTokens)}` };
         state.messages.push(msg);
       }
       state.presence[me.id] = now(); save();

@@ -243,10 +243,10 @@ function renderSavings() {
     const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
     return m ? `${m[2]}-${m[3]}-${m[1]}` : String(iso || '');
   };
-  box.appendChild(el('p', 'savings-label', 'Total tokens saved since reporting began'));
+  box.appendChild(el('p', 'savings-label', 'Total tokens saved (estimated) since reporting began'));
   box.appendChild(el('p', 'savings-total', '~' + fmt(w.totalSavedTokens)));
   box.appendChild(el('p', 'savings-meta',
-    `since ${fmtDate(w.since)} · ${w.reports} measured report${w.reports === 1 ? '' : 's'}` +
+    `since ${fmtDate(w.since)} · ${w.reports} report${w.reports === 1 ? '' : 's'} · estimated` +
     ` · raw ~${fmt(w.totalRawTokens)} → out ~${fmt(w.totalOutTokens)} tok est`));
   const breakdown = (title, rows, key) => {
     const wrap = el('div', 'savings-breakdown-col');

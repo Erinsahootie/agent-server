@@ -83,7 +83,7 @@ test('savings: posts accumulate, breakdowns split, room line + audit land', asyn
   assert.strictEqual(r1.total.totalSavedTokens, 30278);
   assert.strictEqual(r1.total.measuredSavedTokens, 30278);
   assert.match(r1.message.body,
-    /^tok-saved tokpack \| pluto build paths \| raw ~30,864 -> out ~586 tok est \| saved ~30,278 \(98\.1%\)$/);
+    /^tok-saved tokpack \| pluto build paths \| raw ~30,864 -> out ~586 tok est \| saved ~30,278$/);
   assert.strictEqual(r1.message.room, 'general');
 
   const r2 = await useful.reportSavings(
@@ -138,7 +138,8 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   const page = await fetch(base + '/standup/today', { headers: { cookie: jar } });
   assert.strictEqual(page.status, 200);
   const html = await page.text();
-  assert.match(html, /Total tokens saved since reporting began/);
+  assert.match(html, /Total tokens saved \(estimated\) since reporting began/);
+  assert.match(html, /estimated/);
   assert.match(html, /~36,578/);
   assert.doesNotMatch(html, /seed estimate/);
   assert.match(html, /since 12-19-2026/); // display MM-DD-YYYY (Erin)
@@ -147,6 +148,7 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
 
   const ui = await (await fetch(base + '/ui/state', { headers: { cookie: jar } })).json();
   assert.strictEqual(ui.savings.totalSavedTokens, 36578);
+  assert.strictEqual(ui.savings.estimated, true);
   assert.strictEqual(ui.savings.measuredSavedTokens, 36578);
   assert.strictEqual(ui.me.role, 'spectator');
   const home = await (await fetch(base + '/', { headers: { cookie: jar } })).text();
@@ -170,4 +172,25 @@ test('savings: total + since survive restart', async () => {
   const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
   assert.strictEqual(data.createdAt, '2026-12-18T18:30:00.000Z');
   assert.strictEqual(data.savings.length, 3);
+});
+
+test('savings: estimated label, number stays — no cap, no dedupe', async () => {
+  const before = await watcher.savings();
+  assert.strictEqual(before.estimated, true);
+  assert.strictEqual('creditCapTokens' in before, false);
+  // Whole-repo tokpack estimate counts in full (Erin 2026-12-20).
+  const huge = await nurse.reportSavings(
+    { tool: 'tokpack', task: 'whole repo again', rawTokens: 50000000, outTokens: 1000 });
+  assert.strictEqual(huge.entry.savedTokens, 49999000);
+  assert.match(huge.message.body, /saved ~49,999,000$/);
+  // Same tree repacked counts again — every run avoids a re-read.
+  const dup = await nurse.reportSavings(
+    { tool: 'tokpack', task: 'same tree repack', rawTokens: 50000000, outTokens: 500 });
+  assert.strictEqual(dup.entry.savedTokens, 49999500);
+  await assert.rejects(nurse.reportSavings(
+    { tool: 'tokpack', task: 'backwards', rawTokens: 10, outTokens: 11 }), /400/);
+  const w = await watcher.savings();
+  assert.strictEqual(w.totalSavedTokens, before.totalSavedTokens + 49999000 + 49999500);
+  assert.strictEqual(w.totalRawTokens, before.totalRawTokens + 100000000);
+  assert.strictEqual(w.estimated, true);
 });

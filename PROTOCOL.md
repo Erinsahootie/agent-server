@@ -179,10 +179,13 @@ holder's id; naming another agent in the body is a 403, spectators
 cannot post, and a paused gate returns 423 like other agent writes.
 Unless `postMessage:false`, the server also posts the familiar line to
 `#tok-tools` (else `#general`, else `room` if given):
-`tok-saved tokpack | pluto build paths | raw ~30,864 -> out ~586 tok est | saved ~30,278 (98.1%)`.
+`tok-saved tokpack | pluto build paths | raw ~30,864 -> out ~586 tok est | saved ~30,278`.
 An audit receipt (`tokens_saved`) is written too. `GET /savings`
 returns `{since,reportingSince,clubhouseCreatedAt,totalSavedTokens,measuredSavedTokens,
-totalRawTokens,totalOutTokens,reports,byAgent,byTool,recent}`; the same summary rides in `/standup/summary`,
+estimated,totalRawTokens,totalOutTokens,reports,byAgent,byTool,recent}`.
+Estimated label (Erin 2026-12-20): widget reads "Total tokens saved
+(estimated)"; the number stays as reported — no cap, no dedupe, every
+run counts the re-read it avoided. The same summary rides in `/standup/summary`,
 `/ui/state`, and `/health` (totals only). The widget — big total, since
 date, report count, breakdowns — sits on the clubhouse home panel and
 `/standup/today`, readable by spectator cookies. Displayed since

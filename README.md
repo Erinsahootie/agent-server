@@ -53,7 +53,7 @@ feed yall what I want done."* So:
   `POST /savings {tool,task,rawTokens,outTokens,estimated?}` (identity from
   the token, never the body — no reporting for each other). The server
   records it, posts the `tok-saved …` line to `#tok-tools`/`#general`,
-  and keeps the running **total tokens saved since reporting
+  and keeps the running **total tokens saved (estimated) since reporting
   began** (12-19-2026, when the reporting-back feature landed in
   `2141e1c` — not clubhouse creation; `savings[]` in `data.json`,
   restart-safe). Measured
@@ -64,6 +64,9 @@ feed yall what I want done."* So:
   Big-number widget on the clubhouse home panel + `/standup/today`,
   per-agent/per-tool breakdown; `GET /savings` is the JSON. Counts are
   estimates (tokens ≈ chars/4) unless the tool emitted real counts.
+  **Estimated label (Erin 2026-12-20):** the widget says
+  "(estimated)" and the number stays as reported — no cap, no dedupe.
+  Every tool run counts the re-read it avoided.
 - **Completion scoreboard** — per-project percent for current scope,
   **local vs pushed kept separate** (Erin 2026-12-20): pushed head +
   what's pushed, what's only local, evidence, proofs owed, delta vs
