@@ -245,9 +245,11 @@ function renderSavings() {
   };
   box.appendChild(el('p', 'savings-label', 'Total tokens saved (estimated) since reporting began'));
   box.appendChild(el('p', 'savings-total', '~' + fmt(w.totalSavedTokens)));
+  // "estimated" shows once, in the label above (Erin 2026-12-21) —
+  // not again in the panel head or this meta line. Aria/API keep it.
   box.appendChild(el('p', 'savings-meta',
-    `since ${fmtDate(w.since)} · ${w.reports} report${w.reports === 1 ? '' : 's'} · estimated` +
-    ` · raw ~${fmt(w.totalRawTokens)} → out ~${fmt(w.totalOutTokens)} tok est`));
+    `since ${fmtDate(w.since)} · ${w.reports} report${w.reports === 1 ? '' : 's'}` +
+    ` · raw ~${fmt(w.totalRawTokens)} → out ~${fmt(w.totalOutTokens)} tok`));
   const breakdown = (title, rows, key) => {
     const wrap = el('div', 'savings-breakdown-col');
     wrap.appendChild(el('h3', null, title));

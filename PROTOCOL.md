@@ -184,7 +184,9 @@ An audit receipt (`tokens_saved`) is written too. `GET /savings`
 returns `{since,reportingSince,clubhouseCreatedAt,totalSavedTokens,measuredSavedTokens,
 estimated,totalRawTokens,totalOutTokens,reports,byAgent,byTool,recent}`.
 Estimated label (Erin 2026-12-20): widget reads "Total tokens saved
-(estimated)"; the number stays as reported — no cap, no dedupe, every
+(estimated)" exactly once visibly (2026-12-21: label only, not panel
+head or meta line; aria-label/API `estimated` flag stay); the number
+stays as reported — no cap, no dedupe, every
 run counts the re-read it avoided. The same summary rides in `/standup/summary`,
 `/ui/state`, and `/health` (totals only). The widget — big total, since
 date, report count, breakdowns — sits on the clubhouse home panel and

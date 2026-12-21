@@ -459,7 +459,8 @@ const fmtDateMDY = iso => {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso || ''));
   return m ? `${m[2]}-${m[3]}-${m[1]}` : String(iso || '');
 };
-// Estimated total (Erin 2026-12-20): label it estimated, number stays
+// Estimated total (Erin 2026-12-20): label it estimated once visibly
+// (2026-12-21: not panel head + label + meta), number stays
 // as reported — no cap, no dedupe. Every tool run counts the re-read
 // it avoided; counts are estimates (tokens \u2248 chars/4) unless a tool
 // emitted real counts, so the widget says so instead of shrinking it.
@@ -497,7 +498,7 @@ function savingsWidgetHtml() {
   return `<section class="savings-widget" aria-label="Total tokens saved (estimated)">
 <p class="savings-label">Total tokens saved (estimated) since reporting began</p>
 <p class="savings-total">~${fmtNum(w.totalSavedTokens)}</p>
-<p class="savings-meta">since ${esc(fmtDateMDY(w.since))} · ${w.reports} report${w.reports === 1 ? '' : 's'} · estimated · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok est</p>
+<p class="savings-meta">since ${esc(fmtDateMDY(w.since))} · ${w.reports} report${w.reports === 1 ? '' : 's'} · raw ~${fmtNum(w.totalRawTokens)} → out ~${fmtNum(w.totalOutTokens)} tok</p>
 <div class="savings-breakdown"><div><h3>By agent</h3><ul>${rows(w.byAgent, 'agent')}</ul></div>
 <div><h3>By tool</h3><ul>${rows(w.byTool, 'tool')}</ul></div></div>
 </section>`;

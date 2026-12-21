@@ -139,7 +139,14 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   assert.strictEqual(page.status, 200);
   const html = await page.text();
   assert.match(html, /Total tokens saved \(estimated\) since reporting began/);
-  assert.match(html, /estimated/);
+  // Visible "estimated" exactly once (Erin 2026-12-21: was panel head +
+  // label + meta). Aria-label and API estimated flag stay.
+  const visible = html.replace(/<[^>]*>/g, ' ');
+  assert.strictEqual((visible.match(/estimated/gi) || []).length, 1,
+    'standup widget must say estimated once visibly');
+  assert.match(html, /aria-label="Total tokens saved \(estimated\)"/);
+  assert.doesNotMatch(html, /reports? · estimated/);
+  assert.doesNotMatch(html, /tok est<\/p>/);
   assert.match(html, /~36,578/);
   assert.doesNotMatch(html, /seed estimate/);
   assert.match(html, /since 12-19-2026/); // display MM-DD-YYYY (Erin)
@@ -153,8 +160,20 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   assert.strictEqual(ui.me.role, 'spectator');
   const home = await (await fetch(base + '/', { headers: { cookie: jar } })).text();
   assert.match(home, /id="savings"/);
+  // Home panel head no longer repeats it; ui.js label is the one visible
+  // occurrence (static home HTML shows it zero times, aria aside).
+  assert.match(home, /<h2>Tokens saved<\/h2>/);
+  assert.doesNotMatch(home, /<h2>Tokens saved \(estimated\)<\/h2>/);
+  assert.match(home, /aria-label="Total tokens saved \(estimated\)"/);
+  assert.strictEqual(
+    (home.replace(/<[^>]*>/g, ' ').match(/estimated/gi) || []).length, 0);
   // Home panel (ui.js) formats the same date MM-DD-YYYY, API stays ISO.
   const uiJs = await (await fetch(base + '/ui.js')).text();
+  assert.strictEqual(
+    (uiJs.match(/Total tokens saved \(estimated\) since reporting began/g) || []).length, 1,
+    'ui.js savings label is the single visible estimated');
+  assert.doesNotMatch(uiJs, /· estimated/);
+  assert.doesNotMatch(uiJs, /tok est/);
   assert.match(uiJs, /\$\{m\[2\]\}-\$\{m\[3\]\}-\$\{m\[1\]\}/);
   assert.doesNotMatch(uiJs, /w\.since[^\n]*slice\(0, 10\)/);
   assert.strictEqual(ui.savings.since, '2026-12-19T19:53:54.000Z');

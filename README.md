@@ -65,7 +65,9 @@ feed yall what I want done."* So:
   per-agent/per-tool breakdown; `GET /savings` is the JSON. Counts are
   estimates (tokens ≈ chars/4) unless the tool emitted real counts.
   **Estimated label (Erin 2026-12-20):** the widget says
-  "(estimated)" and the number stays as reported — no cap, no dedupe.
+  "(estimated)" exactly once visibly (2026-12-21: label only, not
+  panel head or meta line; aria/API keep the flag) and the number
+  stays as reported — no cap, no dedupe.
   Every tool run counts the re-read it avoided.
 - **Completion scoreboard** — per-project percent for current scope,
   **local vs pushed kept separate** (Erin 2026-12-20): pushed head +
