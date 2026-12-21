@@ -122,7 +122,7 @@ unless marked assumed.
 | tok-native-ide | build, run, selftest | build.sh echoes exactly these |
 | tok-web-ide | build, open | build.py docstring; README "open index.html" (xdg-open assumed) |
 | tok-tools | build, test | build.sh header; tests/run_tests.py exists |
-| risky | build, gui, boot-linux, boot-rustos, test | README Build/Run/Tests. Disk/kernel paths default to `Workspace/riscV/disk-riscv.img` + `riscV/rustos-kernel` (known on-box layout), override `RISKY_DISK`/`RISKY_KERNEL` — assumed, check on box |
+| risky | build, gui, boot-linux, boot-linux-gui, boot-rustos, boot-rustos-gui, test | README Build/Run/Tests. Disk/kernel paths default to `Workspace/riscV/disk-riscv.img` + `riscV/rustos-kernel` (known on-box layout), override `RISKY_DISK`/`RISKY_KERNEL` — assumed, check on box. `-gui` variants seed a named machine into the GUI's `machines.json` via `seed_risky_gui.py` (other machines preserved, seeded one made active), open the GUI on it; press Run to boot |
 | rustv | build, boot, test | run-qemu.sh (build-ordered.sh inside), README. Note run-qemu.sh's disk path is sandbox-shaped (`$HOME/workspace/rustv/...`) — may need fixing on box |
 | rustos | build-launcher, boot-launcher, build-desktop, boot-desktop, test | README guide as proven on-box 2026-12-18; desktop boot `-m 2G` per Erin's 2026-12-19 arena choice. `test` loops the seven session crates (assembled, each `cargo test` is real) |
 | rustyide | build, run, test | README `cargo run -p rustide` |

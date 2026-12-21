@@ -56,6 +56,38 @@ echo "dry-run sweep done"
 ./erin.sh pluto run --dry-run | grep -q 'cargo run --release -p pluto-browser' || { echo "FAIL: pluto run"; fail=1; }
 ./erin.sh tok-ui runtime-riscv --dry-run | grep -q 'build-riscv.sh' || { echo "FAIL: runtime-riscv"; fail=1; }
 ./erin.sh tok-lang hello --dry-run | grep -q 'tok-lang/tokc.py' || { echo "FAIL: tokc full path"; fail=1; }
+./erin.sh risky boot-linux-gui --dry-run | grep -q 'seed_risky_gui.py" linux' || { echo "FAIL: boot-linux-gui seed"; fail=1; }
+./erin.sh risky boot-linux-gui --dry-run | grep -q 'cargo run --release -p rv64-emu-gui' || { echo "FAIL: boot-linux-gui gui"; fail=1; }
+./erin.sh risky boot-rustos-gui --dry-run | grep -q 'seed_risky_gui.py" rustos' || { echo "FAIL: boot-rustos-gui seed"; fail=1; }
+
+# seed_risky_gui.py: upserts + activates, preserves other machines,
+# refuses missing kernel/disk, moves corrupt config aside
+seed_tmp="$(mktemp -d)"
+mkdir -p "$seed_tmp/cfg/rv64-emu-gui"
+printf 'kernel' > "$seed_tmp/Image"; printf 'disk' > "$seed_tmp/disk.img"
+printf '{"version":1,"active":0,"machines":[{"name":"mine","kind":"kernel","ram_mb":999}]}' \
+  > "$seed_tmp/cfg/rv64-emu-gui/machines.json"
+XDG_CONFIG_HOME="$seed_tmp/cfg" python3 seed_risky_gui.py linux "$seed_tmp/Image" "$seed_tmp/disk.img" >/dev/null \
+  || { echo "FAIL: seed linux exit"; fail=1; }
+XDG_CONFIG_HOME="$seed_tmp/cfg" python3 seed_risky_gui.py rustos "$seed_tmp/Image" "$seed_tmp/disk.img" >/dev/null \
+  || { echo "FAIL: seed rustos exit"; fail=1; }
+python3 - "$seed_tmp/cfg/rv64-emu-gui/machines.json" <<'EOF' || fail=1
+import json, sys
+d = json.load(open(sys.argv[1]))
+names = [m["name"] for m in d["machines"]]
+assert names == ["mine", "Linux (clubhouse)", "rustos (clubhouse)"], names
+assert d["machines"][0]["ram_mb"] == 999  # untouched
+assert d["active"] == 2
+assert "root=/dev/vda" in d["machines"][1]["bootargs"]
+print("seed ok:", names, "active", d["active"])
+EOF
+XDG_CONFIG_HOME="$seed_tmp/cfg" python3 seed_risky_gui.py linux "$seed_tmp/nope" "$seed_tmp/disk.img" 2>/dev/null \
+  && { echo "FAIL: seed accepted missing kernel"; fail=1; }
+printf 'not json' > "$seed_tmp/cfg/rv64-emu-gui/machines.json"
+XDG_CONFIG_HOME="$seed_tmp/cfg" python3 seed_risky_gui.py linux "$seed_tmp/Image" "$seed_tmp/disk.img" >/dev/null 2>&1 \
+  || { echo "FAIL: seed corrupt exit"; fail=1; }
+[ -f "$seed_tmp/cfg/rv64-emu-gui/machines.json.corrupt" ] || { echo "FAIL: corrupt not moved aside"; fail=1; }
+rm -rf "$seed_tmp"
 
 # unknown repo/action must fail loudly
 ./erin.sh nope build --dry-run 2>/dev/null && { echo "FAIL: unknown repo accepted"; fail=1; }

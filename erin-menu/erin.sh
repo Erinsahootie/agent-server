@@ -44,7 +44,7 @@ REPOS=(
   "tok-native-ide|tok-native-ide|Tok native IDE|pull build run selftest show"
   "tok-web-ide|tok-web-ide|Tok web IDE|pull build open show"
   "tok-tools|tok-tools|Tok AI tools (tokpack etc)|pull build test show"
-  "risky|risky-riscv-emulator|risky RISC-V emulator|pull build gui boot-linux boot-rustos test show"
+  "risky|risky-riscv-emulator|risky RISC-V emulator|pull build gui boot-linux boot-linux-gui boot-rustos boot-rustos-gui test show"
   "rustv|rustv|RustV pure Rust OS|pull build boot test show"
   "rustos|rustos|rustos Rust+Linux agentic OS|pull build-launcher boot-launcher build-desktop boot-desktop test show"
   "rustyide|RustyIDE|RustyIDE Gambas-style IDE|pull build run test show"
@@ -239,6 +239,22 @@ EOF
 cmd_risky_boot_rustos() { cat <<EOF
 cd "$WORKSPACE/risky-riscv-emulator"
 ./target/release/rv64-emu --kernel --disk "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}" --max-instructions 2000000000 "\${RISKY_KERNEL:-$WORKSPACE/riscV/rustos-kernel}"
+EOF
+}
+# GUI variants (Erin 2026-12-21): the risky GUI takes no kernel/disk
+# CLI args, so seed a named machine into its machines.json (other
+# machines preserved), make it active, then open the GUI on it.
+# Press Run in the GUI to boot.
+cmd_risky_boot_linux_gui() { cat <<EOF
+python3 "$WORKSPACE/agent-server/erin-menu/seed_risky_gui.py" linux "$KERNEL_IMAGE" "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}"
+cd "$WORKSPACE/risky-riscv-emulator"
+cargo run --release -p rv64-emu-gui
+EOF
+}
+cmd_risky_boot_rustos_gui() { cat <<EOF
+python3 "$WORKSPACE/agent-server/erin-menu/seed_risky_gui.py" rustos "\${RISKY_KERNEL:-$WORKSPACE/riscV/rustos-kernel}" "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}"
+cd "$WORKSPACE/risky-riscv-emulator"
+cargo run --release -p rv64-emu-gui
 EOF
 }
 cmd_risky_test() { cat <<EOF
