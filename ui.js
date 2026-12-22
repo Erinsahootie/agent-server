@@ -1703,9 +1703,10 @@ document.querySelector('[data-tab="chat"]').click();
 // only — output can never inject markup. Other escape sequences
 // (cursor moves, OSC titles/links) are stripped, \r overwrites the
 // current line like a terminal progress bar.
-const ANSI_PALETTE = ['#1c1e26','#e5484d','#46a758','#f5d90a','#3e63dd','#8e4ec6','#12a594','#e6e6f0',
+const ANSI_PALETTE = ['#1c1e26','#ff6369','#4ade80','#ffe629','#6a8cff','#b18cff','#40e0d0','#e6e6f0',
   '#6e7b8b','#ff6369','#53c273','#ffe629','#6a8cff','#b18cff','#2dd4bf','#ffffff'];
 function ansi256(n) {
+  n = Math.max(0, Math.min(255, n|0));
   if (n < 16) return ANSI_PALETTE[n];
   if (n >= 232) { const v = 8 + (n - 232) * 10; return `rgb(${v},${v},${v})`; }
   n -= 16;
@@ -1731,7 +1732,7 @@ function ansiToSegments(text) {
     }
   };
   const applySgr = params => {
-    const codes = params === '' ? [0] : params.split(';').map(x => parseInt(x, 10) || 0);
+    const codes = params === '' ? [0] : params.split(/[;:]/).map(x => Math.max(0, Math.min(255, parseInt(x, 10) || 0)));
     for (let i = 0; i < codes.length; i++) {
       const c = codes[i];
       if (c === 0) style = {};
@@ -1756,7 +1757,7 @@ function ansiToSegments(text) {
       }
     }
   };
-  const re = /\x1b\[([0-9;?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
+  const re = /\x1b\[([0-9;:?]*)([@-~])|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]/g;
   let last = 0, m;
   while ((m = re.exec(text)) !== null) {
     pushText(text.slice(last, m.index));
@@ -1771,12 +1772,38 @@ function ansiToSegments(text) {
   });
   return out;
 }
+
+// Plain-log syntax layer: cargo/git/compiler output that arrives
+// without ANSI still reads like Erin's terminal. Only uncoloured
+// segments are tokenised, so real ANSI always wins. Classes only;
+// text still goes through textContent, never markup.
+const LOG_TOKEN_RE = /(COMPLETED SUCCESS!!!|COMPLETELY FAILED!!!)|(\b(?:error|errors|failed|failure|panic|fatal|exception|denied|refused)\b)|(\b(?:warning|warn|deprecated|skipping|skipped)\b)|(\b(?:ok|pass|passed|success|succeeded|done|finished|ready)\b)|((?:^|\n)[ \t]*(?:\$|\+|>|RUNNING:|⏳)[^\n]*)|(--[a-zA-Z][\w-]*|-[a-zA-Z]\b)|((?:~|\.{1,2})?\/[\w.@+~-]+(?:\/[\w.@+~-]+)*(?::\d+(?::\d+)?)?|\b[\w.-]+\.(?:rs|tok|js|ts|py|sh|toml|json|md|html|css|c|h)(?::\d+(?::\d+)?)?\b)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(\b\d+(?:\.\d+)?(?:%|ms|s|m|h|KB|MB|GB|KiB|MiB|GiB|bytes?|files?|tests?)?\b|\b[0-9a-f]{7,40}\b)/gi;
+function highlightSegments(segs) {
+  const out = [];
+  for (const seg of segs) {
+    if (seg.style.fg || seg.style.bg || !seg.text || seg.text === '\n') { out.push(seg); continue; }
+    let last = 0, m; LOG_TOKEN_RE.lastIndex = 0;
+    while ((m = LOG_TOKEN_RE.exec(seg.text)) !== null) {
+      if (m.index > last) out.push({ text: seg.text.slice(last, m.index), style: seg.style });
+      const cls = m[1] ? (m[1].startsWith('COMPLETED') ? 'log-verdict-ok' : 'log-verdict-bad')
+        : m[2] ? 'log-error' : m[3] ? 'log-warn' : m[4] ? 'log-ok'
+        : m[5] ? 'log-cmd' : m[6] ? 'log-flag' : m[7] ? 'log-path'
+        : m[8] ? 'log-string' : 'log-num';
+      out.push({ text: m[0], style: seg.style, cls });
+      last = m.index + m[0].length;
+      if (!m[0].length) LOG_TOKEN_RE.lastIndex++;
+    }
+    if (last < seg.text.length) out.push({ text: seg.text.slice(last), style: seg.style });
+  }
+  return out;
+}
 function renderAnsi(el, text) {
   clear(el);
-  for (const seg of ansiToSegments(text)) {
+  for (const seg of highlightSegments(ansiToSegments(text))) {
     if (!seg.text) continue;
-    if (!Object.keys(seg.style).length) { el.append(document.createTextNode(seg.text)); continue; }
+    if (!seg.cls && !Object.keys(seg.style).length) { el.append(document.createTextNode(seg.text)); continue; }
     const span = document.createElement('span');
+    if (seg.cls) span.className = seg.cls;
     span.textContent = seg.text;
     if (seg.style.fg) span.style.color = seg.style.fg;
     if (seg.style.bg) span.style.backgroundColor = seg.style.bg;

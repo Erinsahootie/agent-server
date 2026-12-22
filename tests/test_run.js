@@ -183,6 +183,26 @@ test('ui: ANSI renderer colours safely, strips escapes, \\r overwrites', () => {
   assert.ok(segs.some(x => x.style.bg === 'rgb(1,2,3)'), 'truecolour bg');
   const prog = ansiToSegments('10%\r20%\r100%\ndone');
   assert.strictEqual(prog.map(x => x.text).join(''), '100%\ndone');
+  const highlightSegments = new Function(
+    block + '; return highlightSegments;')();
+  const plain = highlightSegments(ansiToSegments(
+    '+ cargo test --release\nwarning: unused /home/erin/src/main.rs:42 in 3.5s\n' +
+    'error: failed <img src=x onerror=alert(1)>\nCOMPLETED SUCCESS!!!\nCOMPLETELY FAILED!!!'));
+  const cls = t => plain.find(x => x.text.includes(t))?.cls;
+  assert.strictEqual(cls('cargo test'), 'log-cmd');
+  assert.strictEqual(cls('warning'), 'log-warn');
+  assert.strictEqual(cls('/home/erin/src/main.rs:42'), 'log-path');
+  assert.strictEqual(cls('3.5s'), 'log-num');
+  assert.strictEqual(cls('error'), 'log-error');
+  assert.strictEqual(cls('COMPLETED SUCCESS!!!'), 'log-verdict-ok');
+  assert.strictEqual(cls('COMPLETELY FAILED!!!'), 'log-verdict-bad');
+  assert.ok(plain.map(x => x.text).join('').includes('<img src=x onerror=alert(1)>'),
+    'plain-log markup stays literal');
+  const ansiWins = highlightSegments(ansiToSegments('\x1b[35merror plain\x1b[0m'));
+  assert.ok(!ansiWins.some(x => x.cls), 'real ANSI colour wins over syntax layer');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'ui.css'), 'utf8');
+  for (const c of ['log-cmd','log-error','log-warn','log-verdict-ok','log-verdict-bad'])
+    assert.ok(css.includes('.' + c), 'css has ' + c);
 });
 
 test('run: last verdict persists across server restart; running restores interrupted (round R)', async () => {

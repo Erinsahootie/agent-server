@@ -248,3 +248,14 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--turq-muted);bord
 .run-status.running{color:#7dd3fc;background:rgba(3,57,248,.18)}
 .run-status.success{color:#4ade80;background:rgba(70,167,88,.18);font-size:1.02rem}
 .run-status.failed{color:#f87171;background:rgba(229,72,77,.18);font-size:1.02rem}
+
+.run-output .log-cmd{color:#40e0d0;font-weight:700}
+.run-output .log-flag{color:#b18cff}
+.run-output .log-path{color:#6a8cff;text-decoration:underline dotted rgba(106,140,255,.55)}
+.run-output .log-string{color:#7dd3c8}
+.run-output .log-num{color:#c4b5fd}
+.run-output .log-ok{color:#4ade80;font-weight:700}
+.run-output .log-warn{color:#ffe629;font-weight:700}
+.run-output .log-error{color:#ff6369;font-weight:700}
+.run-output .log-verdict-ok{color:#052e16;background:#4ade80;font-weight:800;border-radius:4px;padding:0 .25rem}
+.run-output .log-verdict-bad{color:#fff;background:#e5484d;font-weight:800;border-radius:4px;padding:0 .25rem}
