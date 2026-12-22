@@ -271,6 +271,44 @@ case "$out" in
   *) echo "FAIL: refusal missing build.sh: $out"; fail=1 ;;
 esac
 git -C "$tmp/pluto" checkout -q -- build.sh
+# tracked-but-gitignored build output never blocks (gist
+# build/browser + build/browser.s with build/ in .gitignore refused
+# pull twice 2026-12-21): local rebuild is discarded, printed, and
+# the pull lands even when upstream touched the same generated file
+printf 'build/\n' > "$tmp/pluto/.gitignore"
+mkdir -p "$tmp/pluto/build"
+echo v1 > "$tmp/pluto/build/browser"
+echo v1 > "$tmp/pluto/build/browser.s"
+git -C "$tmp/pluto" add .gitignore
+git -C "$tmp/pluto" add -f build/browser build/browser.s
+git -C "$tmp/pluto" -c user.email=t@t -c user.name=t commit -q -m gist-shape
+git -C "$tmp/pluto" push -q
+echo local-rebuild > "$tmp/pluto/build/browser"
+echo local-rebuild > "$tmp/pluto/build/browser.s"
+git -C "$tmp/upstream" pull -q
+echo upstream-v2 > "$tmp/upstream/build/browser"
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qam upstream-browser
+git -C "$tmp/upstream" push -q
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  || { echo "FAIL: tracked-gitignored build output blocked pull: $out"; fail=1; }
+case "$out" in
+  *"build/browser"*"gitignored build output"*) echo "tracked-gitignored discard ok" ;;
+  *) echo "FAIL: discard not printed: $out"; fail=1 ;;
+esac
+grep -q upstream-v2 "$tmp/pluto/build/browser" \
+  || { echo "FAIL: upstream build/browser not pulled"; fail=1; }
+grep -q '^v1$' "$tmp/pluto/build/browser.s" \
+  || { echo "FAIL: local rebuild of build/browser.s not discarded"; fail=1; }
+# but a tracked file the repo does not ignore still blocks, even
+# sitting next to the ignored output
+echo real-edit >> "$tmp/pluto/file.txt"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  && { echo "FAIL: real tracked edit beside ignored output not refused"; fail=1; }
+case "$out" in
+  *"file.txt"*) echo "real-edit-still-blocks ok" ;;
+  *) echo "FAIL: refusal missing file.txt: $out"; fail=1 ;;
+esac
+git -C "$tmp/pluto" checkout -q -- file.txt
 rm -rf "$tmp"
 
 # verdict banners (Erin 2026-12-20): RUNNING first, verdict LAST line

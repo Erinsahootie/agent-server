@@ -43,7 +43,11 @@ still pick an action). Untracked build output never blocks a pull:
 `target/`, `build/`, `builds/`, `dist/`, `node_modules/`, `__pycache__/` at any
 depth, `*.bak-box` backups, and built `runtime/*-runtime` binaries.
 Modified tracked files and real untracked source still refuse
-(including tracked files inside build dirs). Mode-only tracked
+(including tracked files inside build dirs) — with one exception:
+tracked files the repo itself gitignores are declared build output
+that got committed anyway (gist `build/browser*`, `build/` in its
+`.gitignore`); a local rebuild of those never blocks, it's printed
+and discarded before the pull. Mode-only tracked
 changes — executable bit differs, content identical, the usual
 snapshot-push-644-then-chmod state — never block; they're reset
 before the pull (git itself would refuse an ff pull overwriting

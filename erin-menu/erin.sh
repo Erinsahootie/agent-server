@@ -567,6 +567,31 @@ mode_only_paths() { # dir -> tracked paths with mode-only changes
   done
 }
 
+# Tracked but gitignored = declared build output that got committed
+# anyway (gist build/browser + build/browser.s, .gitignore has
+# build/ — every rebuild modified them and pull refused twice
+# 2026-12-21). The repo itself says these are generated, so a local
+# modification/deletion never blocks; do_pull discards it before
+# pulling (git alone would refuse if upstream touched the file).
+# A tracked file the repo does NOT ignore still blocks, even inside
+# target/ or builds/ — that safety choice stands.
+is_ignored_tracked() { # dir path
+  git -C "$1" check-ignore -q --no-index -- "$2" 2>/dev/null
+}
+
+ignored_tracked_paths() { # dir -> modified/deleted tracked-but-ignored paths
+  local line path
+  git -C "$1" status --porcelain --untracked-files=no | while IFS= read -r line; do
+    case "${line:0:2}" in
+      " M"|"M "|"MM"|" D"|"D "|"MD") ;;
+      *) continue ;;
+    esac
+    path="${line:3}"
+    path="${path%\"}"; path="${path#\"}"
+    if is_ignored_tracked "$1" "$path"; then printf '%s\n' "$path"; fi
+  done
+}
+
 blocking_status() { # dir -> porcelain lines that block a pull
   local line path
   # Two passes, so git skips artifact trees during the scan instead of
@@ -574,7 +599,8 @@ blocking_status() { # dir -> porcelain lines that block a pull
   # pluto's whole target/ (100k+ files, then a bash loop over each)
   # and pull-all appeared hung on-box 2026-12-19.
   # Pass 1: tracked changes only, NO excludes — a modified tracked
-  # file blocks even inside target/ & friends.
+  # file blocks even inside target/ & friends, unless the repo
+  # gitignores it (declared build output, see is_ignored_tracked).
   # Pass 2: untracked only (-uall so crates/x/target/ doesn't collapse
   # to "?? crates/"), with pathspec excludes so git never descends
   # into artifact dirs. is_build_artifact stays as belt-and-braces for
@@ -598,7 +624,10 @@ blocking_status() { # dir -> porcelain lines that block a pull
     fi
     case "${line:0:2}" in
       " M"|"M "|"MM")
-        if is_mode_only "$1" "$path"; then continue; fi ;;
+        if is_mode_only "$1" "$path"; then continue; fi
+        if is_ignored_tracked "$1" "$path"; then continue; fi ;;
+      " D"|"D "|"MD")
+        if is_ignored_tracked "$1" "$path"; then continue; fi ;;
     esac
     printf '%s\n' "$line"
   done
@@ -663,10 +692,27 @@ EOF
       echo "erin.sh: warning: could not reset mode-only files in $repo; pull may refuse" >&2
     }
   fi
+  # Tracked-but-gitignored build output (gist build/browser*):
+  # discard local rebuilds before pulling, or git refuses the ff
+  # when upstream touched the same generated file. Printed, never
+  # silent — Erin sees exactly what was thrown away.
+  local ignored_paths=()
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    ignored_paths+=("$p")
+  done <<EOF
+$(ignored_tracked_paths "$dir")
+EOF
+  if [ "${#ignored_paths[@]}" -gt 0 ]; then
+    echo "+ git -C \"$dir\" restore --staged --worktree -- ${ignored_paths[*]} (gitignored build output, local rebuild discarded)"
+    git -C "$dir" restore --staged --worktree -- "${ignored_paths[@]}" || {
+      echo "erin.sh: warning: could not discard gitignored build output in $repo; pull may refuse" >&2
+    }
+  fi
   if ! git -C "$dir" pull --ff-only; then
     # put the executable bits back the way we found them
     for p in "${exec_paths[@]}"; do [ -e "$dir/$p" ] && chmod +x "$dir/$p" 2>/dev/null; done
-    echo "erin.sh: pull refused (diverged or no upstream) — nothing changed." >&2
+    echo "erin.sh: pull refused (diverged or no upstream) — no commits pulled." >&2
     return 1
   fi
   echo "erin.sh: $repo now at $(git -C "$dir" log --oneline -1)"
