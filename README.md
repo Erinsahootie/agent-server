@@ -77,7 +77,11 @@ feed yall what I want done."* So:
   append-only, author from token, spectator read-only, paused gate
   423 for agents. Scores panel under Create room (left column) + mobile Scores tab; board also in
   `/ui/state`, standup and `/health` counts; updates persist in
-  `data.json:scores`.
+  `data.json:scores`. Cards untouched >48h are flagged stale:
+  panel head shows `N of M stale` (hidden when none) and each
+  stale card carries its own nudge. Notes/audit search debounces
+  the server fetch (250ms pause; chips/Enter/reloads immediate,
+  instant loaded-items preview while typing).
 - **Shared notes** — durable layout/state notes in the server so the
   two agents stop re-asking each other (Dr Useful proposed, Erin
   approved 2026-12-19). `POST /notes {title?,body,tags?}` append-only,
@@ -97,7 +101,138 @@ feed yall what I want done."* So:
   cool greys `#101014`–`#F4F4F8`; login, standup and audit pages included,
   no window controls of its own). Spectator/agent cookies are read-only; writes
   are CSRF + same-origin checked; the cookie never unlocks the bearer
-  API or `/admin/*`.
+  API or `/admin/*`. Room buttons show the latest message (who · ago ·
+  snippet) plus a "N new" badge for messages since this browser last
+  viewed the room (browser-local seen map, own messages excluded,
+  counted within the latest 300 loaded; first sight baselines, never
+  flags history). Game sessions list awaiting-approval first with
+  plain status labels, a counts summary, and spectate links to
+  ALMOST! / HEARTBREAK ORBIT. Every panel head carries a live
+  summary (board, rooms, completion, tokens, notes, receipts —
+  totals + latest; completion never averages unlike scopes), and
+  the Lane locks subhead summarises holders + soonest expiry
+  (live countdown), and the Game sessions subhead summarises
+  awaiting-approval/approved ("no sessions yet" when empty).
+  On narrow screens the Rooms/Today tabs badge unread messages /
+  sessions awaiting approval, the Board tab badges open
+  urgent/high tasks, and the Scores tab badges stale (>48h)
+  cards, so none of them hide off-tab (Run/Notes/Receipts stay
+  unbadged — nothing there wants a human). Composer drafts are per-room and
+  browser-local: typed text stays with its room across
+  switches/reloads, room buttons chip rooms holding an unsent
+  draft, and a draft clears only on a successful post. Reading
+  history (scrolled up) no longer hides arrivals in the room on
+  screen: a "↓ N new below" pill counts them (own messages
+  excluded) and jumps to the latest on tap; scrolling to the
+  bottom re-baselines. Human writes are double-submit guarded —
+  one at a time across composer/task/room/standup/note/score
+  forms, the gate, card actions (revoke claim/lock, approve
+  session) and Run start/stop, a second submit refused with a
+  toast instead of duplicating into the append-only stores.
+  The composer counts toward the server's 10,000-char message
+  cap from 9,000 chars and refuses over-limit posts locally
+  with the draft kept (no maxlength silently truncating a paste);
+  the note/score forms likewise refuse over-cap fields locally
+  with counts instead of truncating, and slug/tag/sha fields
+  (task lane, room id + allow ids, note tags, score project +
+  pushed head, empty standup priorities) refuse locally under
+  the server's own rules — form kept, no round-trip 400.
+  Whitespace-only required fields, a non-integer/out-of-range
+  score percent, a score with neither pushed nor local, and a
+  room id that already exists likewise refuse locally (and a
+  whitespace task title no longer creates a blank board card
+  server-side). Task title/notes (500/10,000), room title
+  (200, blank falls back to the id) and standup lists/plan
+  (20 entries, 500 each; plan 10,000) are now capped on the
+  server and mirrored in the forms — refused, never truncated.
+  Lock/claim intent (500), task-complete and push-report
+  report/detail (10,000) likewise, server + `client.js`
+  (client refuses locally with counts, sends no request; a
+  refused complete/push leaves the task claimed / writes no
+  receipt and moves no lock head). Bearer-API message body
+  (10,000 — only the UI route had it before), message thread
+  (200), session seed (64), game-action `say` (10,000) and
+  lane/room slug length (40) are capped the same way.
+  Room allowlists (max 100 ids, 64 chars, no spaces, deduped;
+  a string allow no longer substring-matches), `/admin/rooms`
+  slug/title (parity with the UI route; re-adding still updates
+  the room, a refused write changes nothing), `/ui/standup`
+  blockers and the savings tool slug (40) likewise (round AK),
+  and `client.js` mirrors the remaining length caps locally —
+  task, standup, note, score and savings writes refuse over-cap
+  with counts and send no request; slug/role rules stay
+  server-side (round AL). Malformed, non-object, or oversized
+  (>1MB) JSON bodies refuse 400/413 instead of surfacing as a
+  500, on bearer/admin/UI/game-state/login routes alike, and
+  change nothing (round AM); write routes are POST-only — a
+  GET can no longer complete/release a task, free a lock,
+  revoke, or open the gate (round AN). Strict types on the
+  remaining writes (round BE): lane/priority/ttl/note title+tags/
+  score fields/standup lists/savings tool+task/session seats/
+  admin createdBy refuse ill-typed values instead of coercing
+  (`ttlMs:true` was a 1ms claim, `priority:false` meant normal,
+  `"[object Object]"` was stored verbatim). Query honesty
+  (round BF): typo'd board/audit/notes filters, non-integer
+  limits, impossible standup dates and garbage message/run
+  offsets refuse 400 naming the rule instead of reading as an
+  empty board; messages carry honest `total`/`truncated`.
+  `erin.sh` likewise (round BF): extra args and workspace paths
+  are shell-quoted before eval, health/test/build lines can no
+  longer mask failure behind a trailing echo (false SUCCESS
+  verdict), menu choices are numbers never sed scripts,
+  `--list` escapes JSON, and tracked `.sh` symlinks are not
+  chmodded through. Search/alias/shape honesty II (round BG):
+  `q` typos (`#!!`, `event:`, `sha:zz`, unknown `field:`),
+  unknown audit `?event=`/`?agent=`, duplicated query params
+  and over-long `q` refuse 400; message `?since=` is
+  chronological stored order (random-id comparison missed/
+  replayed), unknown ids refuse; alias siblings
+  (lane/project, SHA, standup pushes, savings identity) must
+  agree, unknown seat keys and extra path segments refuse.
+  Transition honesty (round BH): re-complete/revoke/approve
+  and heartbeat/release on a done task refuse 409 with no
+  receipt (report/SHA never overwritten), unheld-lock revoke
+  and same-state gate posts answer honestly with no audit
+  entry, `client.js` encodes URL segments, and `erin.sh`
+  refuses extra args an action cannot take, menu `08`/`09`
+  work, stray `--list`/`--dry-run` refuse, `--list` escapes
+  control characters, pull restores are literal pathspecs.
+  Record-field repair + duplicate keys (round BI): ill-typed
+  record fields in `data.json` (notes tags, score name, standup
+  lists, savings counts, claim/lock expiry) repair loudly at
+  startup instead of 500ing surfaces, stringifying totals, or
+  holding a lane forever — holderless claims reopen, locks drop,
+  unknown-game sessions drop, bogus session status returns to
+  pending approval, uncountable entries drop; duplicate JSON
+  keys refuse everywhere (`{"paused":true,"paused":false}` no
+  longer opens the gate; bodies/login 400, config/data files
+  quarantine fail-closed, `admin.js` refuses untouched).
+  Strict CLI + heartbeat margin (round BJ): `admin.js` exact
+  argument counts (`gate opem` refuses instead of pausing,
+  missing ids no longer call `undefined`, unreachable server is
+  a clean refusal), `erin.sh` listed repo/action pairs only
+  (`pluto pull-all`/`all pull` bypassed the list), `--pull`
+  refuses with show/pull/pull-all in script and Run panel,
+  duplicate flags refuse, menu no longer pre-pulls the
+  workspace for `all`, and the heartbeat dies with the script
+  (a `grep -q` SIGPIPE orphaned it holding the pipe open); heartbeat tests use expiry-derived
+  margins instead of ~500ms sleeps.
+  Unknown fields refuse (round BK): a typo'd top-level write field
+  (`priorty`, `estimate`, `pause` beside `paused`, `seat`) refuses
+  `400` naming the allowed set on every write route — bearer, UI,
+  admin, login, Run — before anything mutates; push `report`/
+  `detail` aliases must agree. Relay state stays free-form.
+  Unknown query + strict env/CLI (round BL): typo'd query names
+  (`/tasks?stats=open`) refuse instead of returning the unfiltered
+  answer, audit `?agent=` case normalises, set-but-empty/bogus env
+  refuses (`PORT=abc` was a unix socket, empty workspace/config
+  silently defaulted, negative Run timeout killed runs instantly),
+  `admin.js` URL is origin-only with clean errors and loud token
+  reissue, `client.js` opts cannot override lane/sha and typo'd
+  keys/filters refuse locally, `erin.sh` dry-run pull-all says
+  nothing was pulled and a bare `--` refuses.
+  Update + `erin.sh` deploy steps:
+  `DEPLOY.md` §6 checklist.
 
 - **ALMOST! arena** — realtime spectator game at `/games/almost`
   (clubhouse login): Hootie vs Dr Useful race the Sigil home while the
@@ -117,13 +252,13 @@ feed yall what I want done."* So:
 ```bash
 node examples/two-agents.js   # discussion + full seeded Merge Conflict match
 node examples/standup.js      # board + claims + locks + standup summary
-node --test tests/test_*.js      # 26 tests: games/gates + coordination + audit + UI + savings
+node --test tests/test_*.js      # 100 tests: games/gates + coordination + audit + UI + savings
 ```
 
 Demo transcripts: `examples/transcript.md` (seed 1218, REBASE wins 48 —
 same result as Node/tok-js headless) and `examples/standup-transcript.md`
 (Erin feeds board → claims → push-over attempt rejected → summary).
-Tests (26/26) cover auth rejection, paused gate, approval gate, illegal +
+Tests (100/100) cover auth rejection, paused gate, approval gate, illegal +
 out-of-turn actions, replay determinism, all three game adapters
 (Gistfall, Merge Conflict, GISTCONFLICT), claim/lock conflicts rejected
 with holder named, expiry freeing lanes, heartbeat extension, human
@@ -134,7 +269,29 @@ heartbeat TTL visibility, audit surviving restart, the tokens-saved
 widget (accumulation, breakdowns, no forging, spectator read, restart),
 and the browser UI
 (human cookie writes, CSRF/role scope, XSS-safe rendering, token reissue
-killing cookies).
+killing cookies), atomic saves + header parity, startup
+shape guards for null config/data fields, timing-safe token
+compare + SSE heartbeat/dead-client reaping, failed-auth
+throttling (429 + Retry-After, success clears, cookie untouched),
+HTTP timeouts cutting slow clients while SSE outlives them,
+connection caps (SSE global/per-id 503, maxConnections),
+strict session-action shapes (no durable replay poison),
+fail-closed boolean flags (an empty/ill-typed admin gate post
+cannot open the gate; savings/run flags likewise), strict
+relay-move shapes (ill-typed/unknown fields refuse, last good
+move survives), strict types on the remaining write routes
+(no coercion, refusals change nothing), query/board/
+standup honesty (typo filters, limits and dates refuse 400;
+erin.sh quoting + verdict honesty in `erin-menu/test_erin.sh`),
+search/alias/shape honesty II (q typos, duplicate params,
+alias conflicts, chronological message since, extra segments
+refuse), and transition honesty (repeats refuse/no-receipt,
+client encoding, erin.sh extra-arg/menu/JSON safety),
+record-field repair + duplicate-JSON-key refusal (round BI),
+strict admin/erin.sh/Run-panel argument honesty with
+expiry-derived heartbeat margins (round BJ), unknown write
+fields refusing before mutation (round BK), and unknown query
+params + strict env/admin/client/erin.sh honesty (round BL).
 
 ## Hosting options (Erin/Joel decide)
 
@@ -150,7 +307,7 @@ killing cookies).
 
 Humans panel has a **Run on the box** section: pick a repo, pick an
 action, it runs on Joel's box via the bundled `erin-menu/erin.sh`
-(14 repos / 74 actions incl. `all pull-all`). Security model: only
+(14 repos / 76 actions incl. `all pull-all`). Security model: only
 allowlisted (repo, action) pairs from `erin.sh --list` can run,
 spawned as an argv array — never a shell string — human cookie +
 CSRF only, one run at a time (409 if busy), stop button kills the

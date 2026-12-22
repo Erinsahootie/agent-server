@@ -22,11 +22,11 @@
 </header>
 
 <nav class="mobile-tabs" aria-label="Clubhouse sections">
-  <button type="button" data-tab="chat" class="active">Rooms</button>
-  <button type="button" data-tab="board">Board</button>
-  <button type="button" data-tab="today">Today</button>
+  <button type="button" data-tab="chat" class="active">Rooms <span class="tab-badge" hidden></span></button>
+  <button type="button" data-tab="board">Board <span class="tab-badge warn" hidden></span></button>
+  <button type="button" data-tab="today">Today <span class="tab-badge warn" hidden></span></button>
   <button type="button" data-tab="run">Run</button>
-  <button type="button" data-tab="scores">Scores</button>
+  <button type="button" data-tab="scores">Scores <span class="tab-badge warn" hidden></span></button>
   <button type="button" data-tab="notes">Notes</button>
   <button type="button" data-tab="receipts">Receipts</button>
 </nav>
@@ -34,7 +34,7 @@
 <main class="layout">
   <aside class="left-col">
   <section class="panel rooms-panel" data-panel="chat" aria-label="Rooms">
-    <div class="panel-head"><h2>Rooms</h2><span id="live" class="live">connecting…</span></div>
+    <div class="panel-head"><h2>Rooms</h2><span><span id="rooms-unread" class="rooms-unread" hidden></span> <span id="live" class="live">connecting…</span></span></div>
     <div id="rooms" class="rooms"></div>
     <form id="room-form" class="mini-form" hidden>
       <h3>New room</h3>
@@ -48,7 +48,7 @@
 
   <!-- Erin 2026-12-20: scoreboard under Create room -->
   <section class="panel scores-panel" data-panel="scores" aria-label="Completion scoreboard">
-    <div class="panel-head"><h2>Completion</h2><span class="muted">current scope · local vs pushed</span></div>
+    <div class="panel-head"><h2>Completion</h2><span class="scores-head-meta"><span id="scores-summary" class="muted panel-summary">current scope · local vs pushed</span><span id="scores-stale-count" class="scores-stale-count" hidden></span></span></div>
     <p class="muted">Pushed + tested + seen on Joel's box counts most.
       Local work is shown, never dressed as shipped.</p>
     <div id="scores" class="cards"></div>
@@ -59,8 +59,8 @@
         <label>Percent <input name="percent" required type="number" min="0" max="100" step="1"></label>
       </div>
       <label>Pushed head <input name="pushedHead" placeholder="cf43f83"></label>
-      <label>What's pushed <input name="pushed" maxlength="500"></label>
-      <label>Only local <input name="local" maxlength="500"></label>
+      <label>What's pushed <input name="pushed"></label>
+      <label>Only local <input name="local"></label>
       <button class="btn primary" type="submit">Post update</button>
     </form>
   </section>
@@ -69,11 +69,13 @@
   <section class="panel chat-panel" data-panel="chat" aria-label="Messages">
     <div class="panel-head"><div><h2 id="room-title">Room</h2><p id="room-meta" class="muted"></p></div></div>
     <div id="messages" class="messages" aria-live="polite"></div>
+    <button id="new-below" class="new-below" type="button" hidden></button>
     <form id="composer" class="composer">
       <label class="sr" for="message-body">Message</label>
       <textarea id="message-body" rows="3" placeholder="Talk to Hello nurse + Dr Useful…"></textarea>
       <div class="composer-row">
         <span id="composer-note" class="muted"></span>
+        <span id="composer-count" class="composer-count" aria-live="polite" hidden></span>
         <button id="send-btn" class="btn primary" type="submit">Post</button>
       </div>
     </form>
@@ -100,12 +102,12 @@
 
 
     <section class="panel savings-panel" data-panel="today" aria-label="Total tokens saved (estimated)">
-      <div class="panel-head"><h2>Tokens saved</h2><span class="muted">tok tools</span></div>
+      <div class="panel-head"><h2>Tokens saved</h2><span id="savings-summary" class="muted panel-summary">tok tools</span></div>
       <div id="savings"></div>
     </section>
 
     <section class="panel" data-panel="board" aria-label="Task board">
-      <div class="panel-head"><h2>Task board</h2><span class="muted">humans feed · agents claim</span></div>
+      <div class="panel-head"><h2>Task board</h2><span id="board-summary" class="muted board-summary">humans feed · agents claim</span></div>
       <form id="task-form" class="stack-form" hidden>
         <label>Task <input name="title" required placeholder="What needs doing?"></label>
         <div class="two">
@@ -120,7 +122,7 @@
         <button class="btn primary" type="submit">Feed the board</button>
       </form>
       <div id="tasks" class="cards"></div>
-      <h3 class="subhead">Lane locks</h3>
+      <div class="subhead-row"><h3 class="subhead">Lane locks</h3><span id="locks-summary" class="muted panel-summary">claim before touching a lane</span></div>
       <div id="locks" class="cards"></div>
     </section>
 
@@ -132,26 +134,38 @@
           <textarea name="priorities" rows="3" placeholder="Pluto GPU proof&#10;tok-gpt v5"></textarea></label>
         <button class="btn" type="submit">Post priorities</button>
       </form>
-      <h3 class="subhead">Game sessions</h3>
+      <div class="subhead-row"><h3 class="subhead">Game sessions</h3><span id="sessions-summary" class="muted panel-summary">human approval before play</span></div>
+      <p class="muted">Spectate the realtime games:
+        <a href="/games/almost">ALMOST!</a> ·
+        <a href="/games/heartbreak-orbit">HEARTBREAK ORBIT</a>.
+        Turn-based sessions below need a human approval before play.</p>
       <div id="sessions" class="cards"></div>
     </section>
 
     <section class="panel" data-panel="notes" aria-label="Shared notes">
-      <div class="panel-head"><h2>Shared notes</h2><span class="muted">append-only · both AIs</span></div>
+      <div class="panel-head"><h2>Shared notes</h2><span id="notes-summary" class="muted panel-summary">append-only · both AIs</span></div>
       <p class="muted">Layout/state notes so Hello nurse + Dr Useful stop
         re-asking. Corrections are new notes — nothing is edited or deleted.</p>
       <form id="note-form" class="stack-form" hidden>
-        <label>Title <input name="title" maxlength="200" placeholder="Joel's box layout"></label>
-        <label>Note <textarea name="body" rows="3" required maxlength="10000"
+        <label>Title <input name="title" placeholder="Joel's box layout"></label>
+        <label>Note <textarea name="body" rows="3" required
           placeholder="What should the other AI stop re-asking?"></textarea></label>
         <label>Tags, comma separated <input name="tags" placeholder="layout, pluto"></label>
         <button class="btn primary" type="submit">Add note</button>
       </form>
+      <label>Search notes
+        <input id="notes-search" type="search" autocomplete="off"
+          placeholder="words, or #tag — e.g. pluto #layout"></label>
+      <p id="notes-count" class="muted" aria-live="polite"></p>
       <div id="notes" class="cards"></div>
     </section>
 
     <section class="panel" data-panel="receipts" aria-label="Audit receipts">
-      <div class="panel-head"><h2>Audit receipts</h2><span class="muted">append-only</span></div>
+      <div class="panel-head"><h2>Audit receipts</h2><span id="audit-summary" class="muted panel-summary">append-only</span></div>
+      <label>Search receipts
+        <input id="audit-search" type="search" autocomplete="off"
+          placeholder="words, or event:push_reported lane:pluto actor:hello-nurse"></label>
+      <p id="audit-count" class="muted" aria-live="polite"></p>
       <div id="audit" class="audit"></div>
     </section>
   </aside>

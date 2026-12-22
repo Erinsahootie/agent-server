@@ -58,6 +58,12 @@ test('scores: baseline cards, auth, spectator reads, paused gate blocks agents n
   assert.strictEqual(pluto.pushedHead, 'cf43f83');
   assert.match(pluto.local, /on-box partials/);
   assert.strictEqual(pluto.baseline, true);
+  // Stale nudge (2026-12-22): baseline is 2026-12-20, >48h old, so
+  // every untouched card flags stale with its age; a fresh update
+  // clears its own card only.
+  assert.strictEqual(pluto.stale, true);
+  assert.ok(pluto.ageDays >= 2, `baseline ageDays ${pluto.ageDays}`);
+  assert.strictEqual(board.staleProjects, 12);
   await assert.rejects(
     nurse.updateScore({ project: 'pluto', percent: 60, pushed: 'x', local: 'y' }), /423/);
   const human = await erin.updateScore({ project: 'clubhouse', percent: 87,
@@ -68,6 +74,9 @@ test('scores: baseline cards, auth, spectator reads, paused gate blocks agents n
   assert.strictEqual(card.percent, 87);
   assert.strictEqual(card.delta, 1); // vs baseline 86
   assert.strictEqual(card.updates, 1);
+  assert.strictEqual(card.stale, false); // fresh update clears the nudge
+  assert.strictEqual(card.ageDays, 0);
+  assert.strictEqual(human.board.staleProjects, 11);
   await assert.rejects(
     watcher.updateScore({ project: 'pluto', percent: 1, local: 'nope' }), /403/);
 });
@@ -130,7 +139,7 @@ test('scores: validation, append-only (no delete route)', async () => {
   await assert.rejects(nurse.updateScore(
     { project: 'pluto', percent: 50, pushedHead: 'not-a-sha!', local: 'x' }), /400/);
   await assert.rejects(nurse.updateScore(
-    { project: 'pluto', percent: 50, local: 'x'.repeat(501) }), /400/);
+    { project: 'pluto', percent: 50, local: 'x'.repeat(501) }), /local too long.*refused locally/); // round AL
   const del = await fetch(base + '/scores', { method: 'DELETE',
     headers: { authorization: 'Bearer nurse' } });
   assert.strictEqual(del.status, 404);
@@ -194,4 +203,20 @@ test('scores: humans UI state + CSRF write, spectator cookie read-only', async (
   const js = await (await fetch(base + '/ui.js', { headers: { cookie: humanCookie } })).text();
   assert.match(js, /renderScores/);
   assert.doesNotMatch(js, /[.]innerHTML\s*=/);
+});
+
+test('scores: negative limit clamps to 1, never whole history (round AZ)', async () => {
+  // slice(-Math.max(0,-5)) was slice(-0) = slice(0): limit=-5
+  // returned every update. Bearer and admin surfaces both clamp.
+  const neg = await (await fetch(base + '/scores?limit=-5',
+    { headers: { authorization: 'Bearer watch' } })).json();
+  assert.ok(neg.totalUpdates > 1, `history exists (${neg.totalUpdates})`);
+  assert.strictEqual(neg.updates.length, 1, 'negative limit = 1, not all');
+  const negAdmin = await (await fetch(base + '/scores?limit=-1',
+    { headers: { 'x-admin-token': 'adm' } })).json();
+  assert.strictEqual(negAdmin.updates.length, 1, 'admin negative limit clamps');
+  const two = await (await fetch(base + '/scores?limit=2',
+    { headers: { authorization: 'Bearer watch' } })).json();
+  assert.strictEqual(two.updates.length, 2, 'positive limit unchanged');
+  assert.strictEqual(neg.updates[0].id, two.updates[0].id, 'still newest first');
 });

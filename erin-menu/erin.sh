@@ -19,9 +19,32 @@
 #   - every command is echoed before it runs; --dry-run only echoes
 #   - every run starts with RUNNING and ends, as the LAST line, with
 #     COMPLETED SUCCESS!!! or COMPLETELY FAILED!!! + exit code + elapsed
+#     (round BF: no command line may mask its own failure behind a
+#     trailing echo/loop-break — health, rustos build/test, and the
+#     agent-server test loop all verdict-ed SUCCESS on failure)
 #     (Erin 2026-12-20: no guessing whether it hung, is building, or is
 #     done). --list stays pure JSON for the clubhouse, no banner.
 #   - Ctrl-C stops the current action, nothing is left half-scripted
+#   - extra args after -- and workspace paths are shell-quoted before
+#     they reach the eval'd command lines (round BF): an arg like
+#     '$(...)' or 'a b' is one literal argument, never code
+#   - round BH: extra args an action cannot take refuse instead of
+#     being silently dropped (pluto build -- --release built
+#     without it, verdict SUCCESS); menu choices 08/09 no longer
+#     die as bad octal; --list/--help/--dry-run/--pull with stray
+#     or missing repo/action refuse; --list JSON escapes control
+#     characters; pull restores use literal pathspecs
+#   - round BL: set-but-empty/bogus env refuses instead of silently
+#     defaulting (ERIN_WORKSPACE="" pulled the default workspace),
+#     dry-run pull-all says nothing was pulled and a
+#     stray bare -- refuses, relative workspace paths absolutise
+#   - round BJ: repo/action must be a listed pair — pull/pull-all/
+#     show used to bypass the action list (pluto pull-all pulled
+#     EVERY repo, all pull pulled the workspace itself); --pull
+#     refuses with show/pull/pull-all (show runs nothing, the
+#     others already pull); duplicate --pull/--dry-run refuse;
+#     the menu no longer pre-pulls the workspace for "all" so a tracked
+#     file named '*' cannot discard other files
 #
 # Paths: repos live under $ERIN_WORKSPACE (default /media/infektedpc/1TB/Workspace).
 # gist-browser lives at $ERIN_GIST (default $WORKSPACE/gist-browser;
@@ -30,10 +53,43 @@
 # on 2026-12-19; see README.md beside this script for the source of each.
 set -u
 
+# Round BL: set-but-empty env is a typo, not "use the default" —
+# ERIN_WORKSPACE="" used to pull /media/... anyway. Refuse early;
+# the verdict wrapper below still prints FAILED as the last line
+# (ERIN_ENV_ERROR is checked in main, after the banner machinery).
+ERIN_ENV_ERROR=""
+for _v in ERIN_WORKSPACE ERIN_GIST RISKY_DISK RISKY_KERNEL; do
+  if [ -n "${!_v+x}" ] && [ -z "${!_v}" ]; then
+    ERIN_ENV_ERROR="$_v is set but empty — unset it or give a path"
+  fi
+done
+case "${ERIN_COLOR:-}" in
+  ''|always|never|auto) ;;
+  *) ERIN_ENV_ERROR="ERIN_COLOR must be always, never or auto (not '$ERIN_COLOR')" ;;
+esac
+case "${ERIN_HEARTBEAT_SECS:-}" in
+  ''|*[!0-9]*) [ -z "${ERIN_HEARTBEAT_SECS:-}" ] || \
+    ERIN_ENV_ERROR="ERIN_HEARTBEAT_SECS must be seconds (digits, 0 disables)" ;;
+esac
+_hb="${ERIN_HEARTBEAT_SECS:-}"; [ "${#_hb}" -le 6 ] || \
+  ERIN_ENV_ERROR="ERIN_HEARTBEAT_SECS is implausibly large"
 WORKSPACE="${ERIN_WORKSPACE:-/media/infektedpc/1TB/Workspace}"
 GIST_DIR="${ERIN_GIST:-$WORKSPACE/gist-browser}"
+# Round BL: a relative workspace broke every later cd line (they
+# re-cd from inside a repo). Absolutise once, strip trailing slash.
+case "$WORKSPACE" in /*) ;; *) WORKSPACE="$PWD/$WORKSPACE" ;; esac
+case "$GIST_DIR" in /*) ;; *) GIST_DIR="$PWD/$GIST_DIR" ;; esac
+[ "$WORKSPACE" != "/" ] && WORKSPACE="${WORKSPACE%/}"
+[ "$GIST_DIR" != "/" ] && GIST_DIR="${GIST_DIR%/}"
 MUSL_BIN="/opt/riscv64-linux-musl-cross/bin"
 KERNEL_IMAGE="$WORKSPACE/riscvlinux/linux/arch/riscv/boot/Image"
+# Round BF: command lines below are eval'd, with $WORKSPACE baked in
+# as literal text. A workspace path containing $(...), a quote, or a
+# backtick would execute/break inside cd "...". Bake in %q-quoted
+# forms instead; a legal-but-weird path stays a path.
+QW="$(printf '%q' "$WORKSPACE")"
+QG="$(printf '%q' "$GIST_DIR")"
+QK="$(printf '%q' "$KERNEL_IMAGE")"
 
 # id|relative-dir|label|actions (space separated, first = default-ish order)
 REPOS=(
@@ -97,148 +153,148 @@ repo_dir() {
 # Extra args after `--` land in $EXTRA and are appended where noted.
 
 cmd_pluto_build() { cat <<EOF
-cd "$WORKSPACE/pluto"
+cd $QW/pluto
 cargo build --release -p pluto-browser
 EOF
 }
 cmd_pluto_run() { cat <<EOF
-cd "$WORKSPACE/pluto"
+cd $QW/pluto
 cargo run --release -p pluto-browser $EXTRA
 EOF
 }
 cmd_pluto_test() { cat <<EOF
-cd "$WORKSPACE/pluto"
+cd $QW/pluto
 cargo test --workspace $EXTRA
 EOF
 }
 cmd_pluto_gate() { cat <<EOF
-cd "$WORKSPACE/pluto"
+cd $QW/pluto
 sh scripts/run-gate.sh $EXTRA
 EOF
 }
 
 cmd_tok_js_build() { cat <<EOF
-cd "$WORKSPACE/tok-js"
+cd $QW/tok-js
 sh build.sh
 EOF
 }
 cmd_tok_js_run() { cat <<EOF
-cd "$WORKSPACE/tok-js"
+cd $QW/tok-js
 ./tok-js.elf $EXTRA
 EOF
 }
 cmd_tok_js_test() { cat <<EOF
-cd "$WORKSPACE/tok-js"
+cd $QW/tok-js
 python3 tests/run.py
 python3 tests/runtime/run.py
 EOF
 }
 cmd_tok_js_bench() { cat <<EOF
-cd "$WORKSPACE/tok-js"
+cd $QW/tok-js
 python3 bench/run.py
 EOF
 }
 
 cmd_tok_lang_hello() { cat <<EOF
-cd "$WORKSPACE/tok-lang"
-python3 "$WORKSPACE/tok-lang/tokc.py" examples/hello.tok --target x86_64 --elf -o /tmp/tok-hello.elf
+cd $QW/tok-lang
+python3 $QW/tok-lang/tokc.py examples/hello.tok --target x86_64 --elf -o /tmp/tok-hello.elf
 /tmp/tok-hello.elf
 EOF
 }
 cmd_tok_lang_test() { cat <<EOF
-cd "$WORKSPACE/tok-lang"
+cd $QW/tok-lang
 python3 tests/run_tests.py
 EOF
 }
 cmd_tok_lang_selfhost() { cat <<EOF
-cd "$WORKSPACE/tok-lang"
+cd $QW/tok-lang
 python3 tests/run_selfhost.py
 EOF
 }
 
 cmd_tok_ui_build() { cat <<EOF
-cd "$WORKSPACE/tok-ui"
+cd $QW/tok-ui
 bash build.sh
 EOF
 }
 cmd_tok_ui_demo() { cat <<EOF
-cd "$WORKSPACE/tok-ui"
+cd $QW/tok-ui
 ./tokui demo.tui --html demo.html --scene demo.json --ppm demo.ppm --w 960 --h 640
 EOF
 }
 cmd_tok_ui_test() { cat <<EOF
-cd "$WORKSPACE/tok-ui"
+cd $QW/tok-ui
 python3 tests/run_tests.py
 EOF
 }
 cmd_tok_ui_runtime() { cat <<EOF
-cd "$WORKSPACE/tok-ui/runtime"
+cd $QW/tok-ui/runtime
 bash build.sh
 EOF
 }
 cmd_tok_ui_runtime_riscv() { cat <<EOF
 export PATH="$MUSL_BIN:\$PATH"
-cd "$WORKSPACE/tok-ui/runtime"
+cd $QW/tok-ui/runtime
 sh build-riscv.sh
 EOF
 }
 
 cmd_tok_native_ide_build() { cat <<EOF
-cd "$WORKSPACE/tok-native-ide"
+cd $QW/tok-native-ide
 sh build.sh
 EOF
 }
 cmd_tok_native_ide_run() { cat <<EOF
-cd "$WORKSPACE/tok-native-ide"
+cd $QW/tok-native-ide
 ./tok-ide $EXTRA
 EOF
 }
 cmd_tok_native_ide_selftest() { cat <<EOF
-cd "$WORKSPACE/tok-native-ide"
+cd $QW/tok-native-ide
 ./tok-ide --selftest
 EOF
 }
 
 cmd_tok_web_ide_build() { cat <<EOF
-cd "$WORKSPACE/tok-web-ide"
+cd $QW/tok-web-ide
 python3 build.py
 EOF
 }
 cmd_tok_web_ide_open() { cat <<EOF
-cd "$WORKSPACE/tok-web-ide"
+cd $QW/tok-web-ide
 xdg-open index.html
 EOF
 }
 
 cmd_tok_tools_build() { cat <<EOF
-cd "$WORKSPACE/tok-tools"
+cd $QW/tok-tools
 sh build.sh
 EOF
 }
 cmd_tok_tools_test() { cat <<EOF
-cd "$WORKSPACE/tok-tools"
+cd $QW/tok-tools
 python3 tests/run_tests.py
 EOF
 }
 
 cmd_risky_build() { cat <<EOF
-cd "$WORKSPACE/risky-riscv-emulator"
+cd $QW/risky-riscv-emulator
 cargo build --release
 EOF
 }
 cmd_risky_gui() { cat <<EOF
-cd "$WORKSPACE/risky-riscv-emulator"
+cd $QW/risky-riscv-emulator
 cargo run --release -p rv64-emu-gui
 EOF
 }
 cmd_risky_boot_linux() { cat <<EOF
-cd "$WORKSPACE/risky-riscv-emulator"
-./target/release/rv64-emu --kernel --bootargs "console=ttyS0 root=/dev/vda rw" --disk "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}" --max-instructions 2000000000 "$KERNEL_IMAGE"
+cd $QW/risky-riscv-emulator
+./target/release/rv64-emu --kernel --bootargs "console=ttyS0 root=/dev/vda rw" --disk $(printf '%q' "${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}") --max-instructions 2000000000 $QK
 EOF
 }
 cmd_risky_boot_rustos() { cat <<EOF
-cd "$WORKSPACE/risky-riscv-emulator"
-./target/release/rv64-emu --kernel --disk "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}" --max-instructions 2000000000 "\${RISKY_KERNEL:-$WORKSPACE/riscV/rustos-kernel}"
+cd $QW/risky-riscv-emulator
+./target/release/rv64-emu --kernel --disk $(printf '%q' "${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}") --max-instructions 2000000000 $(printf '%q' "${RISKY_KERNEL:-$WORKSPACE/riscV/rustos-kernel}")
 EOF
 }
 # GUI variants (Erin 2026-12-21): the risky GUI takes no kernel/disk
@@ -246,35 +302,35 @@ EOF
 # machines preserved), make it active, then open the GUI on it.
 # Press Run in the GUI to boot.
 cmd_risky_boot_linux_gui() { cat <<EOF
-python3 "$WORKSPACE/agent-server/erin-menu/seed_risky_gui.py" linux "$KERNEL_IMAGE" "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}"
-cd "$WORKSPACE/risky-riscv-emulator"
+python3 $QW/agent-server/erin-menu/seed_risky_gui.py linux $QK $(printf '%q' "${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}")
+cd $QW/risky-riscv-emulator
 cargo run --release -p rv64-emu-gui
 EOF
 }
 cmd_risky_boot_rustos_gui() { cat <<EOF
-python3 "$WORKSPACE/agent-server/erin-menu/seed_risky_gui.py" rustos "\${RISKY_KERNEL:-$WORKSPACE/riscV/rustos-kernel}" "\${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}"
-cd "$WORKSPACE/risky-riscv-emulator"
+python3 $QW/agent-server/erin-menu/seed_risky_gui.py rustos $(printf '%q' "${RISKY_KERNEL:-$WORKSPACE/riscV/rustos-kernel}") $(printf '%q' "${RISKY_DISK:-$WORKSPACE/riscV/disk-riscv.img}")
+cd $QW/risky-riscv-emulator
 cargo run --release -p rv64-emu-gui
 EOF
 }
 cmd_risky_test() { cat <<EOF
-cd "$WORKSPACE/risky-riscv-emulator"
+cd $QW/risky-riscv-emulator
 cargo test --workspace $EXTRA
 EOF
 }
 
 cmd_rustv_build() { cat <<EOF
-cd "$WORKSPACE/rustv"
+cd $QW/rustv
 sh scripts/build-ordered.sh
 EOF
 }
 cmd_rustv_boot() { cat <<EOF
-cd "$WORKSPACE/rustv"
+cd $QW/rustv
 sh run-qemu.sh
 EOF
 }
 cmd_rustv_test() { cat <<EOF
-cd "$WORKSPACE/rustv"
+cd $QW/rustv
 cargo test --workspace $EXTRA
 EOF
 }
@@ -282,87 +338,87 @@ EOF
 RUSTOS_STATIC='CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER=riscv64-linux-musl-gcc RUSTFLAGS="-C target-feature=+crt-static" cargo build --release --target riscv64gc-unknown-linux-musl'
 cmd_rustos_build_launcher() { cat <<EOF
 export PATH="$MUSL_BIN:\$PATH"
-cd "$WORKSPACE/rustos"
-for c in rust-init rust-compositor rust-shell rust-terminal; do echo "== \$c"; (cd \$c && $RUSTOS_STATIC) || break; done; echo BUILD_DONE
+cd $QW/rustos
+failed=0; for c in rust-init rust-compositor rust-shell rust-terminal; do echo "== \$c"; (cd \$c && $RUSTOS_STATIC) || { failed=1; break; }; done; [ "\$failed" -eq 0 ] && echo BUILD_DONE
 sh rust-initramfs/scripts/new-rootfs.sh /tmp/rustos-rootfs
 cp rust-initramfs/rootfs/etc/rust-init/services-launcher.toml /tmp/rustos-rootfs/etc/rust-init/services.toml
 cp rust-init/target/riscv64gc-unknown-linux-musl/release/rust-init rust-init/target/riscv64gc-unknown-linux-musl/release/rust-seat rust-init/target/riscv64gc-unknown-linux-musl/release/initctl /tmp/rustos-rootfs/bin/
 cp rust-compositor/target/riscv64gc-unknown-linux-musl/release/rust-compositor rust-shell/target/riscv64gc-unknown-linux-musl/release/rust-shell rust-terminal/target/riscv64gc-unknown-linux-musl/release/rust-terminal /tmp/rustos-rootfs/bin/
 sh rust-initramfs/scripts/fetch-busybox.sh --target riscv64 --out /tmp/rustos-rootfs/bin/busybox
-cd rust-initramfs && cargo run --release -- check --rootfs /tmp/rustos-rootfs && cargo run --release -- build --rootfs /tmp/rustos-rootfs --out /tmp/initramfs.cpio && cargo run --release -- list --archive /tmp/initramfs.cpio; echo PACK_DONE
+cd rust-initramfs && cargo run --release -- check --rootfs /tmp/rustos-rootfs && cargo run --release -- build --rootfs /tmp/rustos-rootfs --out /tmp/initramfs.cpio && cargo run --release -- list --archive /tmp/initramfs.cpio && echo PACK_DONE
 EOF
 }
 cmd_rustos_boot_launcher() { cat <<EOF
-qemu-system-riscv64 -machine virt -m 512M -kernel "$KERNEL_IMAGE" -initrd /tmp/initramfs.cpio -append "console=ttyS0" -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-mouse-pci -display gtk -serial stdio
+qemu-system-riscv64 -machine virt -m 512M -kernel $QK -initrd /tmp/initramfs.cpio -append "console=ttyS0" -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-mouse-pci -display gtk -serial stdio
 EOF
 }
 cmd_rustos_build_desktop() { cat <<EOF
 export PATH="$MUSL_BIN:\$PATH"
-cd "$WORKSPACE/rustos"
-for c in rust-init rust-services rust-shell-host; do echo "== \$c"; (cd \$c && $RUSTOS_STATIC) || break; done; echo BUILD_DONE
-cd "$WORKSPACE/tok-ui/runtime" && sh build-riscv.sh
-cd "$WORKSPACE/rustos"
-sh rust-initramfs/scripts/new-rootfs.sh /tmp/rustos-rootfs "$WORKSPACE/tok-ui/runtime"
+cd $QW/rustos
+failed=0; for c in rust-init rust-services rust-shell-host; do echo "== \$c"; (cd \$c && $RUSTOS_STATIC) || { failed=1; break; }; done; [ "\$failed" -eq 0 ] && echo BUILD_DONE
+cd $QW/tok-ui/runtime && sh build-riscv.sh
+cd $QW/rustos
+sh rust-initramfs/scripts/new-rootfs.sh /tmp/rustos-rootfs $QW/tok-ui/runtime
 cp rust-init/target/riscv64gc-unknown-linux-musl/release/rust-init rust-init/target/riscv64gc-unknown-linux-musl/release/rust-seat rust-init/target/riscv64gc-unknown-linux-musl/release/initctl /tmp/rustos-rootfs/bin/
 cp rust-services/target/riscv64gc-unknown-linux-musl/release/rust-services rust-shell-host/target/riscv64gc-unknown-linux-musl/release/rust-shell-host /tmp/rustos-rootfs/bin/
-cp "$WORKSPACE/tok-ui/runtime/tok-ui-runtime" /tmp/rustos-rootfs/bin/tok-ui-runtime
+cp $QW/tok-ui/runtime/tok-ui-runtime /tmp/rustos-rootfs/bin/tok-ui-runtime
 sh rust-initramfs/scripts/fetch-busybox.sh --target riscv64 --out /tmp/rustos-rootfs/bin/busybox
-cd rust-initramfs && cargo run --release -- check --rootfs /tmp/rustos-rootfs && cargo run --release -- build --rootfs /tmp/rustos-rootfs --out /tmp/initramfs.cpio && cargo run --release -- list --archive /tmp/initramfs.cpio; echo PACK_DONE
+cd rust-initramfs && cargo run --release -- check --rootfs /tmp/rustos-rootfs && cargo run --release -- build --rootfs /tmp/rustos-rootfs --out /tmp/initramfs.cpio && cargo run --release -- list --archive /tmp/initramfs.cpio && echo PACK_DONE
 EOF
 }
 cmd_rustos_boot_desktop() { cat <<EOF
-qemu-system-riscv64 -machine virt -m 2G -kernel "$KERNEL_IMAGE" -initrd /tmp/initramfs.cpio -append "console=ttyS0" -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-mouse-pci -display gtk -serial stdio
+qemu-system-riscv64 -machine virt -m 2G -kernel $QK -initrd /tmp/initramfs.cpio -append "console=ttyS0" -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-mouse-pci -display gtk -serial stdio
 EOF
 }
 cmd_rustos_test() { cat <<EOF
-cd "$WORKSPACE/rustos"
-for c in rust-init rust-compositor rust-shell rust-terminal rust-initramfs rust-services rust-shell-host; do echo "== \$c"; (cd \$c && cargo test) || break; done
+cd $QW/rustos
+failed=0; for c in rust-init rust-compositor rust-shell rust-terminal rust-initramfs rust-services rust-shell-host; do echo "== \$c"; (cd \$c && cargo test) || { failed=1; break; }; done; [ "\$failed" -eq 0 ]
 EOF
 }
 
 cmd_rustyide_build() { cat <<EOF
-cd "$WORKSPACE/RustyIDE"
+cd $QW/RustyIDE
 cargo build --release -p rustide
 EOF
 }
 cmd_rustyide_run() { cat <<EOF
-cd "$WORKSPACE/RustyIDE"
+cd $QW/RustyIDE
 cargo run --release -p rustide $EXTRA
 EOF
 }
 cmd_rustyide_test() { cat <<EOF
-cd "$WORKSPACE/RustyIDE"
+cd $QW/RustyIDE
 cargo test --workspace $EXTRA
 EOF
 }
 
 cmd_gist_build() { cat <<EOF
-cd "$GIST_DIR"
+cd $QG
 mkdir -p build
 wayland-scanner client-header /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml build/xdg-shell-client-protocol.h
 wayland-scanner private-code /usr/share/wayland-protocols/stable/xdg-shell/xdg-shell.xml build/xdg-shell-protocol.c
-python3 "$WORKSPACE/tok-lang/tokc.py" main.tok --target x86_64 -o build/browser.s
+python3 $QW/tok-lang/tokc.py main.tok --target x86_64 -o build/browser.s
 clang -I build build/browser.s build/xdg-shell-protocol.c wayland_shm_shim.c curl_shim.c image_shim.c -o build/browser \$(pkg-config --cflags --libs wayland-client xkbcommon libcurl) -lm
 EOF
 }
 cmd_gist_run() { cat <<EOF
-cd "$GIST_DIR"
+cd $QG
 ./build/browser $EXTRA
 EOF
 }
 cmd_gist_test() { cat <<EOF
-cd "$GIST_DIR"
-python3 "$WORKSPACE/tok-lang/tokc.py" tests/render_harness.tok --target x86_64 --exe -o /tmp/harness && /tmp/harness.elf
+cd $QG
+python3 $QW/tok-lang/tokc.py tests/render_harness.tok --target x86_64 --exe -o /tmp/harness && /tmp/harness.elf
 EOF
 }
 
 cmd_agent_server_run() { cat <<EOF
-cd "$WORKSPACE/agent-server"
+cd $QW/agent-server
 node server.js
 EOF
 }
 cmd_agent_server_health() { cat <<EOF
-curl -s http://\$(tailscale ip -4):8766/health; echo
+ip=\$(tailscale ip -4 | head -1); [ -n "\$ip" ] && curl -fsS "http://\$ip:8766/health" && echo
 EOF
 }
 cmd_agent_server_status() { cat <<EOF
@@ -370,8 +426,8 @@ systemctl --user status agent-server --no-pager
 EOF
 }
 cmd_agent_server_test() { cat <<EOF
-cd "$WORKSPACE/agent-server"
-for t in tests/test_*.js; do echo "== \$t"; node --test "\$t" || break; done
+cd $QW/agent-server
+failed=0; for t in tests/test_*.js; do echo "== \$t"; node --test "\$t" || { failed=1; break; }; done; [ "\$failed" -eq 0 ]
 EOF
 }
 
@@ -386,9 +442,20 @@ DRY_RUN=0
 ERIN_START=$SECONDS
 ERIN_LABEL="erin.sh"
 ERIN_HEARTBEAT_PID=""
-if [ -n "${NO_COLOR:-}" ] || [ "${ERIN_COLOR:-}" = "never" ]; then
+# Set by main() only when --list/--help is parsed as a real flag
+# (never for args after --, which belong to the action). The old
+# top-level `case " $* "` string match treated e.g.
+# `gist run -- --list` as machine mode: no verdict, and the
+# heartbeat was never stopped, so it held the stdout pipe open
+# forever and any capture (Run panel, $(), | tail) hung.
+ERIN_NO_VERDICT=0
+# Round BL: NO_COLOR presence (even empty) wins per its spec;
+# FORCE_COLOR=0/false/no means off, not "set, therefore colour".
+if [ -n "${NO_COLOR+x}" ] || [ "${ERIN_COLOR:-}" = "never" ]; then
   C_OK=""; C_BAD=""; C_RUN=""; C_CMD=""; C_OFF=""
-elif [ -t 1 ] || [ "${ERIN_COLOR:-}" = "always" ] || [ -n "${FORCE_COLOR:-}" ]; then
+elif [ -t 1 ] || [ "${ERIN_COLOR:-}" = "always" ] || \
+     { [ -n "${FORCE_COLOR:-}" ] && [ "$FORCE_COLOR" != "0" ] && \
+       [ "$FORCE_COLOR" != "false" ] && [ "$FORCE_COLOR" != "no" ]; }; then
   C_OK=$'\033[1;32m'; C_BAD=$'\033[1;31m'; C_RUN=$'\033[1;36m'
   C_CMD=$'\033[36m'; C_OFF=$'\033[0m'
 else
@@ -430,17 +497,25 @@ print_verdict() { # exit-code label [elapsed-seconds]
 # action runs. Killed and waited before the verdict, so the verdict
 # is always the last line.
 start_heartbeat() { # label
-  local every="${ERIN_HEARTBEAT_SECS:-30}"
-  case "$every" in ''|*[!0-9]*) every=30 ;; esac
+  local every="${ERIN_HEARTBEAT_SECS:-30}" # round BL: bogus refused in main
+  [ "${#every}" -le 6 ] || every=30 # round BJ overflow guard
   [ "$every" -gt 0 ] || return 0
+  local parent=$$
   (
     trap 'kill $! 2>/dev/null; exit 0' TERM INT
-    while true; do
+    # Round BJ: if the main script dies without stop_heartbeat
+    # (SIGPIPE from `erin.sh ... | grep -q`, kill -9), this loop
+    # orphaned forever holding stdout/stderr open, so pipe
+    # captures (tail, $(), Run panel) never saw EOF. Die with it.
+    while kill -0 "$parent" 2>/dev/null; do
       sleep "$every" & wait $!
+      kill -0 "$parent" 2>/dev/null || exit 0
       printf '%s⏳ still running: %s — %s elapsed, not hung (Ctrl-C to stop)%s\n' \
         "$C_RUN" "$1" "$(fmt_elapsed $((SECONDS-ERIN_START)))" "$C_OFF" >&2
     done
-  ) &
+  ) >&2 &
+  # >&2: the heartbeat (and its sleep) must never hold stdout open,
+  # or pipe captures hang waiting for EOF after the verdict.
   ERIN_HEARTBEAT_PID=$!
 }
 stop_heartbeat() {
@@ -462,12 +537,20 @@ action_commands() { # repo action -> command lines on stdout
 run_action() { # repo action
   local repo="$1" action="$2" dir line
   dir="$(repo_dir "$repo")" || { echo "erin.sh: unknown repo '$repo'" >&2; return 2; }
+  # Round BJ: pull/pull-all/show short-circuited before the action
+  # list was ever checked, so any repo could pull-all (or "all"
+  # could pull the workspace). Listed pairs only, every caller.
+  case " $(repo_field "$repo" 4) " in
+    *" $action "*) ;;
+    *) echo "erin.sh: repo '$repo' has no action '$action' (have: $(repo_field "$repo" 4))" >&2
+       return 2 ;;
+  esac
   if [ "$action" = "show" ]; then
     local a
     for a in $(repo_field "$repo" 4); do
       [ "$a" = "show" ] && continue
       echo "# $repo $a"
-      if [ "$a" = "pull" ]; then echo "git -C \"$dir\" pull --ff-only"
+      if [ "$a" = "pull" ]; then echo "git -C $(printf '%q' "$dir") pull --ff-only"
       elif [ "$a" = "pull-all" ]; then echo "# ff-only pull of every repo above; dirty/diverged/missing skipped + reported"
       else action_commands "$repo" "$a"; fi
       echo
@@ -479,19 +562,31 @@ run_action() { # repo action
     # Joel has sync-all-repos.sh on the box (unverified here); this is the
     # safe equivalent: ff-only per repo, dirty/diverged/missing reported
     # and skipped, never forced. Exit 1 if anything was skipped.
-    local row rid failed=0
+    local row rid failed=0 ok_list="" skip_list=""
     for row in "${REPOS[@]}"; do
       rid="${row%%|*}"
       [ "$rid" = "all" ] && continue
       echo "== $rid"
       local pull_start=$SECONDS
       if do_pull "$rid"; then
-        print_verdict 0 "$rid pull" $((SECONDS-pull_start))
+        # Round BL: dry-run pulled nothing — verdict/summary say so.
+        if [ "$DRY_RUN" -eq 1 ]; then print_verdict 0 "$rid pull (dry-run)" $((SECONDS-pull_start))
+        else print_verdict 0 "$rid pull" $((SECONDS-pull_start)); fi
+        ok_list="$ok_list $rid"
       else
         print_verdict 1 "$rid pull" $((SECONDS-pull_start)); failed=1
+        skip_list="$skip_list $rid"
       fi
     done
-    [ "$failed" -eq 0 ] && echo "erin.sh: pull-all clean" || echo "erin.sh: pull-all done, some repos skipped (see above)" >&2
+    # One-line summary naming the skipped repos, so Erin never has
+    # to scroll the whole run to find which ones need attention.
+    if [ "$failed" -eq 0 ] && [ "$DRY_RUN" -eq 1 ]; then
+      echo "erin.sh: pull-all dry-run — nothing pulled; would pull:${ok_list}"
+    elif [ "$failed" -eq 0 ]; then
+      echo "erin.sh: pull-all clean — all pulled:${ok_list}"
+    else
+      echo "erin.sh: pull-all summary — pulled:${ok_list:- none}; SKIPPED:${skip_list} (see above for why)" >&2
+    fi
     return "$failed"
   fi
   if ! action_commands "$repo" "$action" >/dev/null; then
@@ -506,7 +601,10 @@ run_action() { # repo action
     [ -n "$line" ] || continue
     printf '%s+ %s%s\n' "$C_CMD" "$line" "$C_OFF"
     if [ "$DRY_RUN" -eq 0 ]; then
-      eval "$line" || { echo "erin.sh: command failed (exit $?), stopping" >&2; return 1; }
+      # Preserve the command's real exit code in the verdict:
+      # collapsing every failure to 1 hid *how* gist died on a
+      # normal close (2026-12-21) -- 139/141 vs 1 is the clue.
+      eval "$line" || { local code=$?; echo "erin.sh: command failed (exit $code), stopping" >&2; return "$code"; }
     fi
   done <<EOF2
 $(action_commands "$repo" "$action")
@@ -642,6 +740,9 @@ blocking_status() { # dir -> porcelain lines that block a pull
 make_scripts_executable() { # repo dir
   local f n=0 failed=0
   while IFS= read -r -d '' f; do
+    # Round BF: chmod follows symlinks — a tracked *.sh symlink to
+    # outside the repo must not chmod its target. Skip, count neither.
+    [ -L "$2/$f" ] && continue
     if chmod +x "$2/$f" 2>/dev/null; then n=$((n+1)); else failed=$((failed+1)); fi
   done < <(git -C "$2" ls-files -z -- '*.sh')
   [ "$n" -gt 0 ] && echo "+ chmod +x $n tracked .sh files in $1"
@@ -652,18 +753,24 @@ make_scripts_executable() { # repo dir
 do_pull() { # repo — fast-forward only, refuse dirty/diverged
   local repo="$1" dir
   dir="$(repo_dir "$repo")" || return 2
-  printf '%s+ git -C "%s" pull --ff-only%s\n' "$C_CMD" "$dir" "$C_OFF"
+  printf '%s+ git -C %s pull --ff-only%s\n' "$C_CMD" "$(printf '%q' "$dir")" "$C_OFF"
   [ "$DRY_RUN" -eq 1 ] && return 0
-  if [ ! -d "$dir/.git" ]; then
+  if [ ! -e "$dir/.git" ]; then # round BL: .git file = linked worktree, valid
     local url
     if [ ! -e "$dir" ] && url="$(clone_url "$repo")"; then
-      echo "+ git clone $url \"$dir\""
+      echo "+ git clone $url $(printf '%q' "$dir")"
       git clone "$url" "$dir" || return 1
       echo "erin.sh: $repo cloned at $(git -C "$dir" log --oneline -1)"
       make_scripts_executable "$repo" "$dir"
       return 0
     fi
     echo "erin.sh: $dir is not a git checkout — not pulling" >&2
+    return 1
+  fi
+  # Round BL: a corrupt/foreign .git made git status fail empty,
+  # which read as a clean tree. Verify it is a real checkout first.
+  if ! git -C "$dir" rev-parse --git-dir >/dev/null 2>&1; then
+    echo "erin.sh: $dir is not a usable git checkout — not pulling" >&2
     return 1
   fi
   local blockers
@@ -688,7 +795,7 @@ $(mode_only_paths "$dir")
 EOF
   if [ "${#mode_paths[@]}" -gt 0 ]; then
     echo "+ git -C \"$dir\" restore --staged --worktree -- ${mode_paths[*]} (mode-only, content identical)"
-    git -C "$dir" restore --staged --worktree -- "${mode_paths[@]}" || {
+    git -C "$dir" restore --staged --worktree -- "${mode_paths[@]/#/:(literal)}" || {
       echo "erin.sh: warning: could not reset mode-only files in $repo; pull may refuse" >&2
     }
   fi
@@ -705,7 +812,7 @@ $(ignored_tracked_paths "$dir")
 EOF
   if [ "${#ignored_paths[@]}" -gt 0 ]; then
     echo "+ git -C \"$dir\" restore --staged --worktree -- ${ignored_paths[*]} (gitignored build output, local rebuild discarded)"
-    git -C "$dir" restore --staged --worktree -- "${ignored_paths[@]}" || {
+    git -C "$dir" restore --staged --worktree -- "${ignored_paths[@]/#/:(literal)}" || {
       echo "erin.sh: warning: could not discard gitignored build output in $repo; pull may refuse" >&2
     }
   fi
@@ -720,9 +827,29 @@ EOF
   make_scripts_executable "$repo" "$dir"
 }
 
+json_escape() { # round BF: workspace/dir may contain quotes/backslashes
+  # Round BH: other control characters (\x01, \x0b, \x1f in a path)
+  # made --list invalid JSON and the Run panel 500'd on parse.
+  local v="$1" out="" c i code
+  for ((i = 0; i < ${#v}; i++)); do
+    c="${v:i:1}"
+    case "$c" in
+      '\') out+='\\' ;;
+      '"') out+='\"' ;;
+      $'\n') out+='\n' ;;
+      $'\r') out+='\r' ;;
+      $'\t') out+='\t' ;;
+      *)
+        code=$(printf '%d' "'$c" 2>/dev/null || echo 32)
+        if [ "$code" -lt 32 ]; then printf -v c '\\u%04x' "$code"; fi
+        out+="$c" ;;
+    esac
+  done
+  printf '%s' "$out"
+}
 list_json() {
   local row id dir label actions a first_repo=1 first_action
-  printf '{\n  "workspace": "%s",\n  "repos": [\n' "$WORKSPACE"
+  printf '{\n  "workspace": "%s",\n  "repos": [\n' "$(json_escape "$WORKSPACE")"
   for row in "${REPOS[@]}"; do
     id="$(echo "$row" | cut -d'|' -f1)"
     dir="$(repo_dir "$id")"
@@ -730,7 +857,8 @@ list_json() {
     actions="$(repo_field "$id" 4)"
     [ "$first_repo" -eq 1 ] || printf ',\n'
     first_repo=0
-    printf '    {"id": "%s", "dir": "%s", "label": "%s", "actions": [' "$id" "$dir" "$label"
+    printf '    {"id": "%s", "dir": "%s", "label": "%s", "actions": [' \
+      "$(json_escape "$id")" "$(json_escape "$dir")" "$(json_escape "$label")"
     first_action=1
     for a in $actions; do
       [ "$first_action" -eq 1 ] || printf ', '
@@ -774,11 +902,25 @@ interactive() {
   printf 'Number (q to quit): '
   read -r choice || return 0
   [ "$choice" = "q" ] && return 0
-  id="$(printf '%s\n' "${REPOS[@]}" | sed -n "${choice}p" | cut -d'|' -f1)"
-  [ -n "$id" ] || { echo "erin.sh: no repo #$choice" >&2; return 2; }
+  # Round BF: choice was interpolated into a sed script — GNU sed's
+  # e command would execute it. Numbers in range only, array index.
+  case "$choice" in ''|*[!0-9]*) echo "erin.sh: no repo #$choice" >&2; return 2 ;; esac
+  # Round BH: 08/09 are decimal choices, not bad octal; cap length
+  # so a huge number cannot overflow the comparison.
+  [ "${#choice}" -le 2 ] || { echo "erin.sh: no repo #$choice" >&2; return 2; }
+  choice=$((10#$choice))
+  [ "$choice" -ge 1 ] && [ "$choice" -le "${#REPOS[@]}" ] \
+    || { echo "erin.sh: no repo #$choice" >&2; return 2; }
+  id="${REPOS[$((choice-1))]%%|*}"
   dir="$(repo_dir "$id")"
   echo "== $id  ($dir)"
-  do_pull "$id" || echo "(pull skipped/refused — continuing to actions anyway)"
+  # Round BJ: "all" has no checkout of its own — pre-pulling it
+  # pulled the workspace directory itself. pull-all is its action.
+  if [ "$id" = "all" ]; then
+    echo "(all repos: pick pull-all to pull everything)"
+  else
+    do_pull "$id" || echo "(pull skipped/refused — continuing to actions anyway)"
+  fi
   echo "What do you want to do?"
   i=1
   for action in $(repo_field "$id" 4); do
@@ -788,20 +930,48 @@ interactive() {
   printf 'Number (q to quit): '
   read -r choice || return 0
   [ "$choice" = "q" ] && return 0
-  action="$(repo_field "$id" 4 | tr ' ' '\n' | sed -n "${choice}p")"
-  [ -n "$action" ] || { echo "erin.sh: no action #$choice" >&2; return 2; }
+  case "$choice" in ''|*[!0-9]*) echo "erin.sh: no action #$choice" >&2; return 2 ;; esac
+  [ "${#choice}" -le 2 ] || { echo "erin.sh: no action #$choice" >&2; return 2; } # round BH
+  choice=$((10#$choice))
+  local -a action_list=($(repo_field "$id" 4)) # round BF, as above
+  [ "$choice" -ge 1 ] && [ "$choice" -le "${#action_list[@]}" ] \
+    || { echo "erin.sh: no action #$choice" >&2; return 2; }
+  action="${action_list[$((choice-1))]}"
   run_action "$id" "$action"
 }
 
 main() {
-  local repo="" action="" do_pull_first=0
+  local repo="" action="" do_pull_first=0 a
+  if [ -n "$ERIN_ENV_ERROR" ]; then # round BL, before anything runs
+    echo "erin.sh: $ERIN_ENV_ERROR" >&2; return 2
+  fi
   while [ $# -gt 0 ]; do
     case "$1" in
-      --help|-h) usage; return 0 ;;
-      --list) list_json; return 0 ;;
-      --dry-run) DRY_RUN=1; shift ;;
-      --pull) do_pull_first=1; shift ;;
-      --) shift; EXTRA="$*"; break ;;
+      --help|-h|--list)
+        # Round BH: machine/help modes are the whole command —
+        # `erin.sh pluto --list` / `--list extra` used to list and
+        # silently drop the rest.
+        if [ -n "$repo" ] || [ -n "$action" ] || [ $# -ne 1 ]; then
+          echo "erin.sh: $1 takes no other arguments" >&2; return 2
+        fi
+        ERIN_NO_VERDICT=1
+        if [ "$1" = "--list" ]; then list_json; else usage; fi
+        return 0 ;;
+      --dry-run)
+        [ "$DRY_RUN" -eq 0 ] || { echo "erin.sh: --dry-run given twice" >&2; return 2; }
+        DRY_RUN=1; shift ;;
+      --pull)
+        [ "$do_pull_first" -eq 0 ] || { echo "erin.sh: --pull given twice" >&2; return 2; }
+        do_pull_first=1; shift ;;
+      --) shift
+          # Round BL: a bare trailing -- with no args vanished.
+          [ $# -gt 0 ] || { echo "erin.sh: -- needs extra args after it" >&2; return 2; }
+          # Round BF: EXTRA is spliced into eval'd command lines, so
+          # quote each arg (%q): '$(...)' / 'a b' / '; rm' stay one
+          # literal argument, never shell code.
+          EXTRA=""
+          for a in "$@"; do EXTRA="$EXTRA $(printf '%q' "$a")"; done
+          break ;;
       -*) echo "erin.sh: unknown flag $1" >&2; usage >&2; return 2 ;;
       *)
         if [ -z "$repo" ]; then repo="$1";
@@ -811,12 +981,47 @@ main() {
     esac
   done
   if [ -z "$repo" ]; then
+    # Round BH: --dry-run/--pull alone used to fall into the menu
+    # with the flag silently dropped (or half-applied).
+    if [ "$DRY_RUN" -eq 1 ] || [ "$do_pull_first" -eq 1 ] || [ -n "$EXTRA" ]; then
+      echo "erin.sh: --pull/--dry-run/extra args need a repo and action" >&2
+      return 2
+    fi
     ERIN_LABEL="erin.sh menu"
     interactive; return $?
   fi
   if [ -z "$action" ]; then
     echo "erin.sh: $repo actions: $(repo_field "$repo" 4)" >&2
     return 2
+  fi
+  ERIN_LABEL="$repo $action" # verdict names the refused pair too
+  # Round BJ: listed repo/action pairs only (run_action rechecks),
+  # refused before any pull or RUNNING banner — pluto pull-all
+  # must not start pulling every repo, then verdict.
+  if ! repo_field "$repo" 4 >/dev/null; then
+    echo "erin.sh: unknown repo '$repo'" >&2; return 2
+  fi
+  case " $(repo_field "$repo" 4) " in
+    *" $action "*) ;;
+    *) echo "erin.sh: repo '$repo' has no action '$action' (have: $(repo_field "$repo" 4))" >&2
+       return 2 ;;
+  esac
+  if [ "$do_pull_first" -eq 1 ]; then
+    case "$action" in
+      show|pull|pull-all)
+        echo "erin.sh: --pull does not combine with $action (show runs nothing; pull/pull-all already pull)" >&2
+        return 2 ;;
+    esac
+  fi
+  # Round BH: extra args only reach actions whose command lines
+  # splice $EXTRA; anywhere else they refuse instead of vanishing.
+  if [ -n "$EXTRA" ]; then
+    case "$repo:$action" in
+      pluto:run|pluto:test|pluto:gate|tok-js:run|tok-native-ide:run|\
+      risky:test|rustv:test|rustyide:run|rustyide:test|gist:run) ;;
+      *) echo "erin.sh: $repo $action takes no extra args (have:$EXTRA)" >&2
+         return 2 ;;
+    esac
   fi
   ERIN_LABEL="$repo $action"
   [ "$DRY_RUN" -eq 1 ] && ERIN_LABEL="$ERIN_LABEL (dry-run)"
@@ -835,14 +1040,17 @@ main() {
 }
 
 # Top-level wrapper: the verdict is ALWAYS the last line (except
-# --list, which must stay machine-readable JSON, and --help).
-case " $* " in
-  *" --list "*) main "$@"; exit $? ;;
-esac
+# --list, which must stay machine-readable JSON, and --help; main()
+# flags those via ERIN_NO_VERDICT when it parses them as flags).
+# The heartbeat is stopped on EVERY path, verdict or not.
 trap 'stop_heartbeat; print_verdict 130 "$ERIN_LABEL (interrupted)"; exit 130' INT
 trap 'stop_heartbeat; print_verdict 143 "$ERIN_LABEL (terminated)"; exit 143' TERM
+# Round BJ: a downstream grep -q/head closing the pipe must not
+# orphan the heartbeat (see start_heartbeat). No verdict: the
+# reader is gone, printing one would just SIGPIPE again.
+trap 'stop_heartbeat; exit 141' PIPE
 main "$@"
 _erin_code=$?
 stop_heartbeat
-print_verdict "$_erin_code" "$ERIN_LABEL"
+[ "$ERIN_NO_VERDICT" -eq 1 ] || print_verdict "$_erin_code" "$ERIN_LABEL"
 exit "$_erin_code"

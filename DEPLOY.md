@@ -102,6 +102,61 @@ standup (`#standup` room / standup endpoint), Dr Useful claims the
 first lane lock (repo + intent + base SHA, heartbeat running), Hello
 nurse claims hers, humans watch `/standup/today` + `/audit/page`.
 
+## 6. Update checklist (new clubhouse code + erin.sh)
+
+Run on Joel's box after Erin says pull. One step at a time; each
+step says what success looks like. **Never pull while a Run-panel
+job or a training run is going** — bash reads `erin.sh` as it runs,
+and the server restarts under the panel.
+
+```bash
+cd /media/infektedpc/1TB/Workspace/agent-server
+git pull --ff-only
+# success: fast-forward to the new head, no conflicts, no refusal
+# over build junk. If it refuses, stop and report the exact line —
+# do not force, do not discard.
+cp erin-menu/erin.sh ~/bin/erin.sh && chmod +x ~/bin/erin.sh
+# success: silent. The ~/bin copy is the one Erin runs by hand;
+# the Run panel uses erin-menu/erin.sh in the repo. Both must be
+# current, and the copy must land executable.
+systemctl --user restart agent-server
+curl -s http://$(tailscale ip -4):8766/health
+# success: {"ok":true,...} with the gate state Erin expects
+# (paused stays paused across a restart — reopen only at her word).
+```
+
+Then in the browser: hard-refresh the clubhouse (the UI is
+`no-store`, but a stale tab still shows the old panels), check the
+Rooms badges/latest lines, the Game sessions summary, and the
+Shared notes / Audit receipts head summaries (totals + latest,
+round Q), the Completion / Tokens saved head summaries (round S),
+the Lane locks summary beside its subhead (holders + soonest
+expiry ticking, round U; "no locks held" when empty),
+type a draft in one room, switch rooms and back (the draft stays
+with its room, round T; reload keeps it too, and the room button
+carries a "draft" chip while unsent text sits there, round V),
+the Game sessions summary beside its subhead (round W;
+"no sessions yet" when empty, no duplicate line in the cards),
+and on a narrow window the Rooms tab badging unread messages
+and the Today tab badging sessions awaiting approval (round X;
+zero hides both), the Board tab badging open urgent/high tasks
+(round Y; claimed/normal/low never badge), and the Scores tab
+badging stale cards with the same count as the panel head
+(round Z; Run/Notes/Receipts stay unbadged),
+and run one
+**dry-run** from the Run panel. Success =
+the run ends with the unmissable verdict line
+(`✅ COMPLETED SUCCESS!!!`); a normal close or dry-run must never
+read `❌ COMPLETELY FAILED!!!`. Reload the page once more: the
+last verdict must still be there with its "finished … ago" line
+(round R — it is persisted in `data.json` as `lastRun`, output
+tail capped at 32KiB, and survives the restart above; a run that
+was mid-flight at restart restores as
+`❌ COMPLETELY FAILED!!! … (interrupted by server restart)` with
+a `run_interrupted` receipt, never phantom-running). If any step
+fails, stop there and send Erin the exact output — later steps do
+not fix an earlier failure.
+
 ## Honest limits
 
 - Advisory locks, not git enforcement — works because both agents

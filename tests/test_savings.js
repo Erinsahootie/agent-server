@@ -213,3 +213,19 @@ test('savings: estimated label, number stays — no cap, no dedupe', async () =>
   assert.strictEqual(w.totalRawTokens, before.totalRawTokens + 100000000);
   assert.strictEqual(w.estimated, true);
 });
+
+test('savings: negative limit clamps to 1, never whole history (round AZ)', async () => {
+  const neg = await (await fetch(base + '/savings?limit=-5',
+    { headers: { authorization: 'Bearer watch' } })).json();
+  assert.ok(neg.reports > 1, `history exists (${neg.reports})`);
+  assert.strictEqual(neg.recent.length, 1, 'negative limit = 1, not all');
+  const negAdmin = await (await fetch(base + '/savings?limit=-1',
+    { headers: { 'x-admin-token': 'adm' } })).json();
+  assert.strictEqual(negAdmin.recent.length, 1, 'admin negative limit clamps');
+  const two = await (await fetch(base + '/savings?limit=2',
+    { headers: { authorization: 'Bearer watch' } })).json();
+  assert.strictEqual(two.recent.length, 2, 'positive limit unchanged');
+  assert.strictEqual(neg.recent[0].id, two.recent[0].id, 'still newest first');
+  // Totals are untouched by the clamp.
+  assert.strictEqual(neg.totalSavedTokens, two.totalSavedTokens);
+});

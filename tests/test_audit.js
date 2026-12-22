@@ -121,11 +121,14 @@ test('audit log: claim/lock/push/revoke/expire receipts, filters, HTML, no agent
 });
 
 test('heartbeat extends TTL visibly; audit survives restart, seq continues', async () => {
-  const l1 = await nurse.acquireLock('tok-lang', 'riscv target', 400, '38d900f');
-  await sleep(200);
+  // Round BJ: expiry-derived margin, as in test_coordination —
+  // ~500ms each side raced load; latency now widens the gap.
+  const l1 = await nurse.acquireLock('tok-lang', 'riscv target', 4000, '38d900f');
+  await sleep(2000);
   const l2 = await nurse.lockHeartbeat('tok-lang', '38d900f');
-  assert.ok(l2.expiresAt > l1.expiresAt && l2.ttlRemainingMs > 0);
-  await sleep(300); // past original expiry, inside heartbeat extension
+  assert.ok(Date.parse(l2.expiresAt) > Date.parse(l1.expiresAt) + 1500 &&
+    l2.ttlRemainingMs > 0, 'heartbeat moved expiry well past the original');
+  await sleep(Math.max(0, Date.parse(l1.expiresAt) - Date.now() + 600));
   await assert.rejects(useful.acquireLock('tok-lang', 'mine', 60_000, '8890448'), /409.*hello-nurse.*head 38d900f/);
   await nurse.releaseLock('tok-lang');
 

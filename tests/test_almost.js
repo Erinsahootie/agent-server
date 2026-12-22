@@ -91,3 +91,93 @@ test('relay: gate paused blocks moves, open gate accepts + clamps, state round-t
   r = await fetch(base + '/games/almost/moves');
   assert.strictEqual(r.status, 401);
 });
+
+test('relay state poison guard: deep/wide state 400, last good state survives (round AY)', async () => {
+  // State here is {score:[2,1]} from the round-trip test above.
+  // Build the deep payload as a string: JSON.stringify of a deep
+  // object is itself the RangeError this guard exists to prevent
+  // (parse accepts 100k nesting, stringify recurses and throws —
+  // one such POST used to poison every later GET /state).
+  const nest = d => '{"a":'.repeat(d - 1) + '{"leaf":1}' + '}'.repeat(d - 1);
+  const post = (game, body) => fetch(`${base}/games/${game}/state`,
+    { method: 'POST', headers: bearer('hootie'), body });
+  const get = async game =>
+    (await fetch(`${base}/games/${game}/state`, { headers: bearer('hootie') })).json();
+  let r = await post('almost', nest(5000));
+  assert.strictEqual(r.status, 400, 'deep-nested state refused');
+  assert.match((await r.json()).error, /nested too deep/);
+  assert.deepStrictEqual(await get('almost'), { score: [2, 1] },
+    'last good state still serves after poison attempt');
+  // Same guard on the heartbreak relay (shared route).
+  r = await post('heartbreak-orbit', nest(5000));
+  assert.strictEqual(r.status, 400, 'heartbreak deep state refused');
+  assert.match((await get('heartbreak-orbit')).waiting, /heartbreak-orbit/);
+  // Wide poison: >10,000 values in one state.
+  r = await post('almost', JSON.stringify({ xs: Array(10001).fill(0) }));
+  assert.strictEqual(r.status, 400, 'oversized state refused');
+  assert.match((await r.json()).error, /too large/);
+  assert.deepStrictEqual(await get('almost'), { score: [2, 1] });
+  // Boundary: depth 32 accepted, 33 refused; normal state after.
+  r = await post('almost', nest(32));
+  assert.strictEqual(r.status, 200, 'depth-32 state accepted');
+  r = await post('almost', nest(33));
+  assert.strictEqual(r.status, 400, 'depth-33 state refused');
+  r = await post('almost', JSON.stringify({ score: [3, 1] }));
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(await get('almost'), { score: [3, 1] });
+  assert.strictEqual((await fetch(base + '/health')).status, 200,
+    'server healthy after poison attempts');
+});
+
+test('relay move shape: ill-typed/unknown fields refuse, last good move survives (round BD)', async () => {
+  // Gate is open and moves[0] holds dx:1, dy:-1, sabotage:true
+  // from the round-trip test above.
+  const post = (game, body) => fetch(`${base}/games/${game}/move`,
+    { method: 'POST', headers: bearer('hootie'),
+      body: typeof body === 'string' ? body : JSON.stringify(body) });
+  const moves = async game =>
+    (await fetch(`${base}/games/${game}/moves`, { headers: bearer('hootie') })).json();
+  const almostBefore = await moves('almost');
+  assert.strictEqual(almostBefore[0].dx, 1);
+  for (const b of [
+    { player: 0, dx: '1', dy: 0 },          // string was coerced to a move
+    { player: 0, dx: 1 },                   // missing dy silently became 0
+    { player: 0, dx: null, dy: 0 },
+    { player: 0, dx: true, dy: 0 },
+    { player: 0, dx: 0, dy: 0, sabotage: 'false' }, // used to sabotage
+    { player: 0, dx: 0, dy: 0, turbo: 1 },  // unknown field
+    '{"player":0,"dx":1e999,"dy":0}',        // Infinity via raw JSON
+  ]) {
+    const r = await post('almost', b);
+    assert.strictEqual(r.status, 400, JSON.stringify(b));
+    await r.text();
+  }
+  assert.deepStrictEqual(await moves('almost'), almostBefore,
+    'refused moves overwrote nothing');
+  // Optional sabotage omitted still defaults false; ranges clamp.
+  let r = await post('almost', { player: 1, dx: 5, dy: 0.5 });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual((await r.json()).move.sabotage, false);
+  // Heartbreak: same shape rule on angle/power/spin.
+  r = await post('heartbreak-orbit', { player: 1, angle: 30, power: 50, spin: 0.5 });
+  assert.strictEqual(r.status, 200);
+  const hbBefore = await moves('heartbreak-orbit');
+  for (const b of [
+    { player: 1, angle: '30', power: 50 },   // isFinite("30") used to pass
+    { player: 1, angle: 30 },                // missing power
+    { player: 1, angle: 30, power: true },
+    { player: 1, angle: 30, power: 50, spin: '0' },
+    { player: 1, angle: 30, power: 50, dx: 1 }, // almost field, wrong game
+    '{"player":1,"angle":0,"power":1e999}',
+  ]) {
+    const rr = await post('heartbreak-orbit', b);
+    assert.strictEqual(rr.status, 400, JSON.stringify(b));
+    await rr.text();
+  }
+  assert.deepStrictEqual(await moves('heartbreak-orbit'), hbBefore,
+    'refused commits overwrote nothing');
+  // Optional spin omitted still defaults 0.
+  r = await post('heartbreak-orbit', { player: 0, angle: -90, power: 10 });
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual((await r.json()).move.spin, 0);
+});

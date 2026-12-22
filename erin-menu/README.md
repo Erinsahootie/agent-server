@@ -138,7 +138,7 @@ Every repo also has `pull` (fast-forward only) and `show`.
 ## Tests
 
 `test_erin.sh` (sandbox): `--list` parses as JSON with 14 repos /
-74 actions, every action dry-runs and echoes well-formed commands
+76 actions, every action dry-runs and echoes well-formed commands
 with no unexpanded variables, spot-checks (rustos 2G desktop vs 512M
 launcher, pluto run, tokc full path), unknown repo/action fail, and
 pull refuses a dirty tree. Shellcheck was not available in the

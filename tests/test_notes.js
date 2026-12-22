@@ -86,6 +86,11 @@ test('notes: add/list/search/tag, author from token, audit receipt', async () =>
   assert.strictEqual(byTag.total, 2);
   const byAuthor = await nurse.notes('dr-useful');
   assert.strictEqual(byAuthor.total, 1);
+  // Multi-term q (2026-12-22): AND across words, #tag exact.
+  assert.strictEqual((await nurse.notes('pluto #layout')).total, 1);
+  assert.strictEqual((await nurse.notes('pluto #erin-sh')).total, 0);
+  assert.strictEqual((await nurse.notes('#lay')).total, 0); // no tag prefix
+  assert.strictEqual((await nurse.notes('workspace pluto')).total, 1);
 
   // No forging another author.
   await assert.rejects(
@@ -100,8 +105,8 @@ test('notes: add/list/search/tag, author from token, audit receipt', async () =>
 test('notes: validation + size cap, append-only (no delete route)', async () => {
   await assert.rejects(nurse.addNote({ title: 'no body' }), /400/);
   await assert.rejects(nurse.addNote({ body: '   ' }), /400/);
-  await assert.rejects(nurse.addNote({ body: 'x'.repeat(10001) }), /400.*10000/);
-  await assert.rejects(nurse.addNote({ title: 't'.repeat(201), body: 'ok' }), /400/);
+  await assert.rejects(nurse.addNote({ body: 'x'.repeat(10001) }), /body too long \(10001 \/ 10000.*refused locally/); // round AL
+  await assert.rejects(nurse.addNote({ title: 't'.repeat(201), body: 'ok' }), /title too long.*refused locally/); // round AL
   await assert.rejects(nurse.addNote({ body: 'ok', tags: ['not a slug!'] }), /400/);
   const del = await fetch(base + '/notes', { method: 'DELETE',
     headers: { authorization: 'Bearer nurse' } });

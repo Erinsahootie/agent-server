@@ -184,3 +184,79 @@ test('ui: ANSI renderer colours safely, strips escapes, \\r overwrites', () => {
   const prog = ansiToSegments('10%\r20%\r100%\ndone');
   assert.strictEqual(prog.map(x => x.text).join(''), '100%\ndone');
 });
+
+test('run: last verdict persists across server restart; running restores interrupted (round R)', async () => {
+  const jar = await login('erin-tok');
+  const csrf = await csrfOf(jar);
+  let r = await post(jar, csrf, '/ui/run', { repo: 'rustos', action: 'show' });
+  assert.strictEqual(r.status, 201);
+  const done = await waitStatus(jar, ['done']);
+  assert.strictEqual(done.run.verdict, 'COMPLETED SUCCESS!!!');
+  // Persisted into data.json, not just memory.
+  const onDisk = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
+  assert.strictEqual(onDisk.lastRun.repo, 'rustos');
+  assert.strictEqual(onDisk.lastRun.status, 'done');
+  assert.match(onDisk.lastRun.output, /COMPLETED SUCCESS!!!/);
+  assert.ok(onDisk.lastRun.output.length <= 32768, 'persisted output tail capped');
+
+  // Fresh server process over a copy of the data: reload sees the verdict.
+  async function bootCopy(port, mutate) {
+    const data = JSON.parse(fs.readFileSync(path.join(dir, 'data.json'), 'utf8'));
+    if (mutate) mutate(data);
+    const dataPath = path.join(dir, `data-${port}.json`);
+    fs.writeFileSync(dataPath, JSON.stringify(data));
+    const proc = spawn('node', [path.join(__dirname, '..', 'server.js')], {
+      env: { ...process.env, PORT: port,
+             AGENT_SERVER_CONFIG: path.join(dir, 'config.json'),
+             AGENT_SERVER_DATA: dataPath, ERIN_WORKSPACE: ws },
+      stdio: 'ignore' });
+    const b = `http://localhost:${port}`;
+    for (let i = 0; i < 50; i++) {
+      try { await fetch(b + '/health'); break; } catch { await sleep(100); }
+    }
+    const lr = await fetch(b + '/login', { method: 'POST', redirect: 'manual',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'token=erin-tok&next=%2F' });
+    const jar2 = lr.headers.get('set-cookie').split(';')[0];
+    const st = await (await fetch(b + '/ui/run/status?since=0',
+      { headers: { cookie: jar2 } })).json();
+    proc.kill();
+    return st;
+  }
+  const restored = await bootCopy(18775);
+  assert.strictEqual(restored.run.status, 'done');
+  assert.strictEqual(restored.run.verdict, 'COMPLETED SUCCESS!!!');
+  assert.strictEqual(restored.run.repo, 'rustos');
+  assert.ok(restored.run.finishedAt, 'finishedAt survives for the finished-ago line');
+  assert.match(restored.output.trimEnd().split('\n').pop(),
+    /COMPLETED SUCCESS!!! — rustos show/);
+
+  // A run marked running at boot was interrupted by the restart:
+  // FAILED verdict last line + audit receipt, never phantom-running.
+  const cut = await bootCopy(18776, d => {
+    d.lastRun = { id: 'run-cut', repo: 'pluto', action: 'build', by: 'erin',
+      startedAt: new Date().toISOString(), finishedAt: null, status: 'running',
+      exitCode: null, pull: false, dryRun: false,
+      output: 'compiling…\n', totalBytes: 12 };
+  });
+  assert.strictEqual(cut.run.status, 'interrupted');
+  assert.strictEqual(cut.run.verdict, 'COMPLETELY FAILED!!!');
+  assert.match(cut.output.trimEnd().split('\n').pop(),
+    /COMPLETELY FAILED!!! — pluto build \(interrupted by server restart, /);
+  const cutDisk = JSON.parse(fs.readFileSync(path.join(dir, 'data-18776.json'), 'utf8'));
+  assert.strictEqual(cutDisk.lastRun.status, 'interrupted');
+  assert.ok(cutDisk.audit.some(e => e.event === 'run_interrupted'));
+});
+
+test('run: pull-first refuses with show/pull/pull-all, spawns nothing (round BJ)', async () => {
+  const jar = await login('erin-tok'), csrf = await csrfOf(jar);
+  for (const [repo, action] of [['rustos', 'show'], ['rustos', 'pull'],
+                                ['all', 'pull-all']]) {
+    const r = await post(jar, csrf, '/ui/run', { repo, action, pull: true });
+    assert.strictEqual(r.status, 400, `${repo} ${action} --pull refuses`);
+    assert.match((await r.json()).error, /--pull does not combine/);
+  }
+  const st = await (await fetch(base + '/ui/run/status?since=0',
+    { headers: { cookie: jar } })).json();
+  assert.ok(!st.run || st.run.status !== 'running', 'nothing spawned');
+});

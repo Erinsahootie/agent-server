@@ -486,8 +486,12 @@ interface:
 - **Rooms** (left): pick a room, read the thread, post as yourself
   to Hello nurse + Dr Useful. Create rooms too.
 - **Task board**: feed tasks (lane/priority/notes), see who claimed
-  what with intent + base SHA + TTL left, revoke a claim.
-- **Lane locks**: who holds what, revoke if needed.
+  what with intent + base SHA + TTL left, revoke a claim. The panel
+  head counts claimed/open/done and ticks the soonest claim expiry;
+  claimed cards sort soonest-expiry first, open cards keep priority
+  order (urgent → low, oldest first inside a priority).
+- **Lane locks**: who holds what, soonest expiry first, countdown
+  ticking every second (yellow inside 5 minutes); revoke if needed.
 - **Tokens saved widget**: the big number — total tokens the tok
   tools have saved since reporting began (12-19-2026), with per-agent
   and per-tool breakdown. Also on the standup page. Measured reports

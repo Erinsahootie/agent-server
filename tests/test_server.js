@@ -85,3 +85,64 @@ test('gistconflict adapter loads', async () => {
   const s = await nurse.session(id);
   assert.strictEqual(s.snapshot.standings.length, 3);
 });
+
+test('game-action say takes the message cap, refused say consumes no turn (round AJ)', async () => {
+  const id = await approvedSession('merge-conflict', '1218', { patch: 'hello-nurse', rebase: 'dr-useful', cherry: 'bot' });
+  await assert.rejects(nurse.act(id, { type: 'turn', say: 'x'.repeat(10001) }), /say too long.*refused locally/);
+  const r = await fetch(`${URL_}/sessions/${id}/actions`, { method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer nurse' },
+    body: JSON.stringify({ action: { type: 'turn', say: 'x'.repeat(10001) } }) });
+  assert.strictEqual(r.status, 400);
+  assert.strictEqual((await nurse.session(id)).actions, 0, 'refused say recorded no action');
+  const ok = await nurse.act(id, { type: 'turn', say: 'gl hf' });
+  assert.ok(ok.snapshot);
+  assert.strictEqual((await nurse.session(id)).actions, 1);
+});
+
+test('action shape: unknown/ill-typed fields refuse, no poison, no turn spent (round BB)', async () => {
+  const post = (id, body) => fetch(`${URL_}/sessions/${id}/actions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer nurse' },
+    body });
+  // Turn games: a deeply nested extra field used to be stored
+  // verbatim, poisoning save/replay stringify durably (AY class).
+  const id = await approvedSession('merge-conflict', '1218',
+    { patch: 'hello-nurse', rebase: 'dr-useful', cherry: 'bot' });
+  const deep = '{"action":{"type":"turn","evil":' +
+    '{"a":'.repeat(5000) + '1' + '}'.repeat(5000) + '}}';
+  const r1 = await post(id, deep);
+  assert.strictEqual(r1.status, 400, 'nested extra field refused');
+  assert.match((await r1.json()).error, /unknown action field evil/);
+  assert.strictEqual((await nurse.session(id)).actions, 0, 'no turn spent');
+  const ok = await nurse.act(id, { type: 'turn', say: 'clean' });
+  assert.ok(ok.snapshot, 'normal turn still plays');
+  const replay = await nurse.replay(id);
+  assert.strictEqual(replay.actions.length, 1);
+  assert.ok(!JSON.stringify(replay.actions).includes('evil'),
+    'replay log holds only the clean action');
+  // Gistfall: ill-typed fields crashed the bridge after recording
+  // (concepts:[{}], text:123), negative words minted tokens.
+  const gid = await approvedSession('gistfall', 7,
+    { compressor: 'hello-nurse', diplomat: 'dr-useful', auditor: 'bot' });
+  for (const [action, why] of [
+    [{ type: 'summarize', node: 0, concepts: [{}] }, /concepts/],
+    [{ type: 'summarize', node: 0, concepts: [], words: -1000000 }, /words/],
+    [{ type: 'summarize', node: 0, concepts: 'tide' }, /concepts/],
+    [{ type: 'message', to: 'diplomat', text: 123 }, /text/],
+    [{ type: 'message', to: 'nobody', text: 'hi' }, /to must be/],
+    [{ type: 'message', text: 'hi' }, /message needs to/],
+    [{ type: 'read', node: 1.5 }, /node/],
+    [{ type: 'read' }, /node/],
+    [{ type: 'wait', evil: { a: 1 } }, /unknown action field evil/],
+  ]) {
+    const r = await post(gid, JSON.stringify({ action }));
+    assert.strictEqual(r.status, 400, `${JSON.stringify(action)} refused`);
+    assert.match((await r.json()).error, why);
+  }
+  assert.strictEqual((await nurse.session(gid)).actions, 0,
+    'refused actions recorded none');
+  const played = await nurse.act(gid, { type: 'read', node: 0 });
+  assert.ok(played.snapshot.standings.length === 3,
+    'session unpoisoned, real action plays');
+  assert.ok((await nurse.replay(gid)).result, 'replay still derives');
+});

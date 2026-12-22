@@ -56,9 +56,9 @@ echo "dry-run sweep done"
 ./erin.sh pluto run --dry-run | grep -q 'cargo run --release -p pluto-browser' || { echo "FAIL: pluto run"; fail=1; }
 ./erin.sh tok-ui runtime-riscv --dry-run | grep -q 'build-riscv.sh' || { echo "FAIL: runtime-riscv"; fail=1; }
 ./erin.sh tok-lang hello --dry-run | grep -q 'tok-lang/tokc.py' || { echo "FAIL: tokc full path"; fail=1; }
-./erin.sh risky boot-linux-gui --dry-run | grep -q 'seed_risky_gui.py" linux' || { echo "FAIL: boot-linux-gui seed"; fail=1; }
+./erin.sh risky boot-linux-gui --dry-run | grep -q 'seed_risky_gui.py linux' || { echo "FAIL: boot-linux-gui seed"; fail=1; }
 ./erin.sh risky boot-linux-gui --dry-run | grep -q 'cargo run --release -p rv64-emu-gui' || { echo "FAIL: boot-linux-gui gui"; fail=1; }
-./erin.sh risky boot-rustos-gui --dry-run | grep -q 'seed_risky_gui.py" rustos' || { echo "FAIL: boot-rustos-gui seed"; fail=1; }
+./erin.sh risky boot-rustos-gui --dry-run | grep -q 'seed_risky_gui.py rustos' || { echo "FAIL: boot-rustos-gui seed"; fail=1; }
 
 # seed_risky_gui.py: upserts + activates, preserves other machines,
 # refuses missing kernel/disk, moves corrupt config aside
@@ -340,6 +340,191 @@ printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETELY FAILED!!!' \
   || { echo "FAIL: interrupted verdict not last line: $out"; fail=1; }
 rm -rf "$hb"
 echo "verdict banners ok"
+
+# exit-code preservation (Erin 2026-12-21: gist close read as
+# FAILED with no clue how it died): a GUI app exiting 0 on close
+# verdicts SUCCESS; a nonzero exit keeps its real code in the
+# verdict instead of collapsing to 1.
+gx="$(mktemp -d)"; mkdir -p "$gx/gist-browser/build"
+printf '#!/bin/sh\nexit 0\n' > "$gx/gist-browser/build/browser"
+chmod +x "$gx/gist-browser/build/browser"
+out="$(ERIN_WORKSPACE="$gx" ERIN_GIST="$gx/gist-browser" ./erin.sh gist run 2>&1)" \
+  || { echo "FAIL: gist clean close exit nonzero: $out"; fail=1; }
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETED SUCCESS!!! — gist run (exit 0, ' \
+  || { echo "FAIL: gist clean close verdict not SUCCESS: $out"; fail=1; }
+printf '#!/bin/sh\nexit 42\n' > "$gx/gist-browser/build/browser"
+out="$(ERIN_WORKSPACE="$gx" ERIN_GIST="$gx/gist-browser" ./erin.sh gist run 2>&1)"; code=$?
+[ "$code" -eq 42 ] || { echo "FAIL: gist exit 42 became $code: $out"; fail=1; }
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETELY FAILED!!! — gist run (exit 42, ' \
+  || { echo "FAIL: verdict lost real exit code: $out"; fail=1; }
+rm -rf "$gx"
+echo "exit-code preservation ok"
+
+# verdict bypass edges (2026-12-22): --help stays clean (no verdict
+# glued to usage), and --list AFTER -- is an action arg, not machine
+# mode — verdict still last line and the heartbeat must not leak
+# (the old `case " $* "` match hung pipe captures forever here).
+out="$(timeout 5 ./erin.sh --help 2>&1)" || { echo "FAIL: --help exit/timeout"; fail=1; }
+case "$out" in
+  *"COMPLETED"*|*"COMPLETELY"*) echo "FAIL: --help polluted with verdict"; fail=1 ;;
+  *"erin.sh <repo> <action>"*) echo "help-clean ok" ;;
+  *) echo "FAIL: --help output unexpected: $out"; fail=1 ;;
+esac
+out="$(timeout 5 ./erin.sh gist run --dry-run -- --list 2>&1)" \
+  || { echo "FAIL: gist run -- --list exit/timeout (heartbeat leak?): $out"; fail=1; }
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETED SUCCESS!!! — gist run (dry-run) (exit 0, ' \
+  || { echo "FAIL: -- --list lost the verdict: $out"; fail=1; }
+echo "verdict-bypass edges ok"
+
+# pull-all summary names pulled vs skipped repos in one line
+pa="$(mktemp -d)"
+for d in tok-js tok-lang tok-ui tok-native-ide tok-web-ide tok-tools \
+         risky-riscv-emulator rustv rustos RustyIDE gist-browser agent-server; do
+  mkdir -p "$pa/$d"  # exists but not a checkout -> skipped, no clone try
+done
+git init -q --bare "$pa/remote.git"
+git clone -q "$pa/remote.git" "$pa/pluto" 2>/dev/null
+git -C "$pa/pluto" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$pa/pluto" push -q -u origin HEAD 2>/dev/null
+out="$(ERIN_WORKSPACE="$pa" ERIN_GIST="$pa/gist-browser" timeout 30 ./erin.sh all pull-all 2>&1)" \
+  && { echo "FAIL: pull-all with skips exited 0"; fail=1; }
+case "$out" in
+  *"pull-all summary — pulled: pluto; SKIPPED:"*"tok-js"*"agent-server"*)
+    echo "pull-all summary ok" ;;
+  *) echo "FAIL: pull-all summary wrong: $(printf '%s' "$out" | grep summary)"; fail=1 ;;
+esac
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETELY FAILED!!! — all pull-all (exit 1, ' \
+  || { echo "FAIL: pull-all verdict not last: $out"; fail=1; }
+rm -rf "$pa"
+
+
+# round BF erin.sh safety: extra args + workspace paths are quoted
+# before eval, failure-masking command lines verdict honestly,
+# menu choice cannot inject sed, --list escapes JSON, tracked .sh
+# symlinks are not chmodded through.
+bf="$(mktemp -d)"; mkdir -p "$bf/gist-browser/build" "$bf/agent-server/tests"
+printf '#!/bin/sh\nprintf "argc=%%s arg1=%%s arg2=%%s\\n" "$#" "$1" "$2"\n' \
+  > "$bf/gist-browser/build/browser"
+chmod +x "$bf/gist-browser/build/browser"
+out="$(ERIN_WORKSPACE="$bf" ERIN_GIST="$bf/gist-browser" ./erin.sh gist run -- '$(echo INJECTED)' 'a b' 2>&1)"
+case "$out" in
+  *"argc=2 arg1=\$(echo INJECTED) arg2=a b"*) echo "extra-args quoted ok" ;;
+  *) echo "FAIL: extra args not literal: $out"; fail=1 ;;
+esac
+# workspace path with space + command substitution stays a path
+mkdir -p "$bf/ws \$(echo INJECTED)/gist-browser/build"
+cp "$bf/gist-browser/build/browser" "$bf/ws \$(echo INJECTED)/gist-browser/build/browser"
+out="$(ERIN_WORKSPACE="$bf/ws \$(echo INJECTED)" ERIN_GIST="$bf/ws \$(echo INJECTED)/gist-browser" ./erin.sh gist run -- hello world 2>&1)"
+case "$out" in
+  *"argc=2 arg1=hello arg2=world"*"COMPLETED SUCCESS"*) echo "workspace path quoted ok" ;;
+  *) echo "FAIL: weird workspace path: $out"; fail=1 ;;
+esac
+# --list stays valid JSON with a quote in the workspace path
+ERIN_WORKSPACE="$bf/ws \"quoted\"" ./erin.sh --list > "$bf/list.json" 2>/dev/null
+python3 -c "import json; d=json.load(open('$bf/list.json')); assert 'quoted' in d['workspace']" \
+  && echo "list-json escape ok" || { echo "FAIL: --list invalid JSON for quoted workspace"; fail=1; }
+# agent-server test loop must not mask a failing test file
+printf 'const {test}=require("node:test"); test("bf fail",()=>{throw new Error("x")});\n' \
+  > "$bf/agent-server/tests/test_bf.js"
+out="$(ERIN_WORKSPACE="$bf" ./erin.sh agent-server test 2>&1)"; code=$?
+[ "$code" -ne 0 ] || { echo "FAIL: failing test file verdict-ed success"; fail=1; }
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETELY FAILED!!!' \
+  || { echo "FAIL: test-loop failure verdict not FAILED: $out"; fail=1; }
+echo "test-loop verdict honesty ok"
+# health must not mask a failing curl
+mkdir -p "$bf/bin"
+printf '#!/bin/sh\nexit 7\n' > "$bf/bin/curl"; chmod +x "$bf/bin/curl"
+printf '#!/bin/sh\necho 100.64.0.1\n' > "$bf/bin/tailscale"; chmod +x "$bf/bin/tailscale"
+out="$(PATH="$bf/bin:$PATH" ERIN_WORKSPACE="$bf" ./erin.sh agent-server health 2>&1)"; code=$?
+[ "$code" -ne 0 ] || { echo "FAIL: failing health verdict-ed success"; fail=1; }
+printf '%s\n' "$out" | tail -1 | grep -q 'COMPLETELY FAILED!!!' \
+  || { echo "FAIL: health failure verdict not FAILED: $out"; fail=1; }
+echo "health verdict honesty ok"
+# menu choice is a number, never a sed script
+out="$(printf 'e touch %s/pwned\n' "$bf" | ERIN_WORKSPACE="$bf" ./erin.sh 2>&1)"; code=$?
+[ ! -e "$bf/pwned" ] || { echo "FAIL: menu choice executed"; fail=1; }
+[ "$code" -eq 2 ] || { echo "FAIL: menu injection exit $code: $out"; fail=1; }
+echo "menu choice numeric ok"
+# tracked .sh symlink: pull must not chmod the target outside the repo
+git init -q --bare "$bf/remote2.git"
+git clone -q "$bf/remote2.git" "$bf/pluto" 2>/dev/null
+printf 'outside\n' > "$bf/outside.sh"; chmod 644 "$bf/outside.sh"
+ln -s "$bf/outside.sh" "$bf/pluto/link.sh"
+printf '#!/bin/sh\ntrue\n' > "$bf/pluto/real.sh"
+git -C "$bf/pluto" add link.sh real.sh
+git -C "$bf/pluto" -c user.email=t@t -c user.name=t commit -qm links
+git -C "$bf/pluto" push -q -u origin HEAD 2>/dev/null
+ERIN_WORKSPACE="$bf" ./erin.sh pluto pull >/dev/null 2>&1 \
+  || { echo "FAIL: symlink repo pull"; fail=1; }
+[ -x "$bf/pluto/real.sh" ] || { echo "FAIL: real.sh not executable after pull"; fail=1; }
+[ ! -x "$bf/outside.sh" ] || { echo "FAIL: symlink target chmodded through link.sh"; fail=1; }
+echo "symlink chmod skip ok"
+# round BH: menu 08 is decimal, not bad octal (risky dir exists but
+# is not a checkout, so pull refuses and the menu continues to q)
+mkdir -p "$bf/risky-riscv-emulator"
+out="$(printf '08\nq\n' | ERIN_WORKSPACE="$bf" ./erin.sh 2>&1)"; code=$?
+[ "$code" -eq 0 ] || { echo "FAIL: menu 08 exit $code: $out"; fail=1; }
+case "$out" in *"== risky"*) echo "menu 08 decimal ok" ;;
+  *) echo "FAIL: menu 08 did not pick risky: $out"; fail=1 ;; esac
+# round BH: extra args an action cannot take refuse, never vanish
+out="$(./erin.sh pluto build -- --release 2>&1)"; code=$?
+[ "$code" -eq 2 ] || { echo "FAIL: ignored extra args exit $code: $out"; fail=1; }
+case "$out" in *"takes no extra args"*) echo "extra-args refusal ok" ;;
+  *) echo "FAIL: extra-args refusal unnamed: $out"; fail=1 ;; esac
+./erin.sh pluto run --dry-run -- --flag >/dev/null 2>&1 \
+  || { echo "FAIL: pluto run extra args refused"; fail=1; }
+# round BH: --list/--help are whole commands; flags need repo+action
+for args in "--list extra" "pluto --list" "--help extra" "--dry-run" "--pull"; do
+  # shellcheck disable=SC2086
+  out="$(./erin.sh $args </dev/null 2>&1)"; code=$?
+  [ "$code" -eq 2 ] || { echo "FAIL: erin.sh $args exit $code: $out"; fail=1; }
+done
+echo "stray-flag refusal ok"
+# round BH: --list JSON escapes control characters in paths
+ERIN_WORKSPACE="$(printf '%s/ws\001x' "$bf")" ./erin.sh --list > "$bf/list2.json" 2>/dev/null
+python3 -c "import json; d=json.load(open('$bf/list2.json')); assert '\x01' in d['workspace']" \
+  && echo "list-json control-char ok" \
+  || { echo "FAIL: --list invalid JSON for control-char workspace"; fail=1; }
+# round BJ: listed pairs only — pluto pull-all / all pull bypassed
+# the action list; --pull with show pulled when show runs nothing
+for args in "pluto pull-all --dry-run" "all pull" "bogus show" \
+            "pluto show --pull" "all pull-all --pull" \
+            "pluto build --pull --pull" "pluto build --dry-run --dry-run"; do
+  # shellcheck disable=SC2086
+  out="$(ERIN_WORKSPACE="$bf" ./erin.sh $args </dev/null 2>&1)"; code=$?
+  [ "$code" -eq 2 ] || { echo "FAIL: erin.sh $args exit $code: $out"; fail=1; }
+  case "$out" in *RUNNING*) echo "FAIL: erin.sh $args started before refusing"; fail=1 ;; esac
+done
+echo "listed-pair/pull-combo refusal ok"
+# round BL: empty/bogus env refuses instead of defaulting; dry-run
+# pull-all says nothing was pulled; bare -- refuses
+out="$(ERIN_WORKSPACE= ./erin.sh --list 2>&1)"; code=$?
+[ "$code" -eq 2 ] || { echo "FAIL: empty ERIN_WORKSPACE exit $code: $out"; fail=1; }
+case "$out" in *"set but empty"*) echo "empty-env refusal ok" ;;
+  *) echo "FAIL: empty-env refusal unnamed: $out"; fail=1 ;; esac
+out="$(ERIN_COLOR=alway ./erin.sh pluto show 2>&1)"; code=$?
+[ "$code" -eq 2 ] || { echo "FAIL: bogus ERIN_COLOR exit $code: $out"; fail=1; }
+out="$(ERIN_HEARTBEAT_SECS=1o ./erin.sh pluto show 2>&1)"; code=$?
+[ "$code" -eq 2 ] || { echo "FAIL: bogus heartbeat exit $code: $out"; fail=1; }
+echo "bogus-env refusal ok"
+out="$(ERIN_WORKSPACE="$bf" ./erin.sh all pull-all --dry-run 2>&1)"; code=$?
+[ "$code" -eq 0 ] || { echo "FAIL: dry pull-all exit $code: $out"; fail=1; }
+case "$out" in *"nothing pulled; would pull:"*) echo "dry pull-all honesty ok" ;;
+  *) echo "FAIL: dry pull-all claimed pulled: $out"; fail=1 ;; esac
+case "$out" in *"all pulled:"*) echo "FAIL: dry pull-all said all pulled"; fail=1 ;; esac
+for args in "pluto run --"; do
+  # shellcheck disable=SC2086
+  out="$(ERIN_WORKSPACE="$bf" ./erin.sh $args </dev/null 2>&1)"; code=$?
+  [ "$code" -eq 2 ] || { echo "FAIL: erin.sh $args exit $code: $out"; fail=1; }
+done
+echo "bare-dashdash refusal ok"
+# round BL: FORCE_COLOR=0 means off; NO_COLOR empty still wins
+FORCE_COLOR=0 ./erin.sh pluto run --dry-run | grep -q "$(printf '\033')" \
+  && { echo "FAIL: FORCE_COLOR=0 emitted ANSI"; fail=1; }
+NO_COLOR= ERIN_COLOR=always ./erin.sh pluto run --dry-run | grep -q "$(printf '\033')" \
+  && { echo "FAIL: empty NO_COLOR still emitted ANSI"; fail=1; }
+echo "colour-env honesty ok"
+rm -rf "$bf"
 
 [ "$fail" -eq 0 ] && echo "ALL TESTS PASSED" || echo "TESTS FAILED"
 exit "$fail"
