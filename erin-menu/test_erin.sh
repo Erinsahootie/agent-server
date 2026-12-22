@@ -93,7 +93,9 @@ rm -rf "$seed_tmp"
 ./erin.sh nope build --dry-run 2>/dev/null && { echo "FAIL: unknown repo accepted"; fail=1; }
 ./erin.sh pluto nope --dry-run 2>/dev/null && { echo "FAIL: unknown action accepted"; fail=1; }
 
-# pull dirty-check: untracked build output never blocks, real changes do
+# pull dirty-check: untracked files never block by themselves,
+# tracked content changes do, and an untracked path the incoming
+# pull would overwrite refuses by name (Erin 2026-12-22)
 tmp="$(mktemp -d)"
 git init -q --bare "$tmp/remote.git"
 git clone -q "$tmp/remote.git" "$tmp/pluto" 2>/dev/null
@@ -135,8 +137,11 @@ echo changed >> "$tmp/pluto/file.txt"
 echo png > "$tmp/pluto/icon.png"
 out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: dirty pull not refused"; fail=1; }
 case "$out" in
-  *"file.txt"*"icon.png"*) echo "dirty-pull refusal ok" ;;
+  *"file.txt"*) echo "dirty-pull refusal ok" ;;
   *) echo "FAIL: refusal missing blockers: $out"; fail=1 ;;
+esac
+case "$out" in
+  *"icon.png"*) echo "FAIL: refusal lists untracked icon.png: $out"; fail=1 ;;
 esac
 case "$out" in
   *"target/"*) echo "FAIL: refusal lists ignored target/: $out"; fail=1 ;;
@@ -145,36 +150,35 @@ case "$out" in
   *"bak-box"*|*"tok-ui-runtime"*|*"builds/"*) echo "FAIL: refusal lists ignored junk: $out"; fail=1 ;;
 esac
 
-# narrowness: a *-runtime nested deeper than runtime/ still blocks
+# any untracked file rides through, even a nested runtime binary
 git -C "$tmp/pluto" checkout -q -- file.txt
-rm "$tmp/pluto/icon.png"
 mkdir -p "$tmp/pluto/runtime/sub"
 echo bin > "$tmp/pluto/runtime/sub/deep-runtime"
-out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: nested runtime binary not refused"; fail=1; }
-case "$out" in
-  *"deep-runtime"*) echo "nested-runtime refusal ok" ;;
-  *) echo "FAIL: refusal missing deep-runtime: $out"; fail=1 ;;
-esac
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "untracked nested-runtime pull ok"
+else
+  echo "FAIL: untracked nested runtime binary blocked pull"; fail=1
+fi
+grep -q '^bin$' "$tmp/pluto/runtime/sub/deep-runtime" \
+  || { echo "FAIL: untracked deep-runtime touched by pull"; fail=1; }
+grep -q '^png$' "$tmp/pluto/icon.png" \
+  || { echo "FAIL: untracked icon.png touched by pull"; fail=1; }
 # regression: huge target/ must not hang the dirty check (pluto
 # pull-all hang 2026-12-19: -uall enumerated every target file).
-# 3000 junk files + a real untracked source -> refused fast, and the
-# refusal lists only the source file.
-rm "$tmp/pluto/runtime/sub/deep-runtime"
+# 3000 junk files + a real untracked source -> pull succeeds fast
+# (untracked never blocks) and the source is untouched.
 mkdir -p "$tmp/pluto/target/debug/deps"
 i=0; while [ "$i" -lt 3000 ]; do echo x > "$tmp/pluto/target/debug/deps/f$i.o"; i=$((i+1)); done
 echo src > "$tmp/pluto/new-source.rs"
 start=$SECONDS
-out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: dirty source under huge target not refused"; fail=1; }
-elapsed=$((SECONDS-start))
-case "$out" in
-  *"new-source.rs"*) echo "huge-target refusal ok (${elapsed}s)" ;;
-  *) echo "FAIL: refusal missing new-source.rs: $out"; fail=1 ;;
-esac
-case "$out" in
-  *"target/"*) echo "FAIL: refusal lists target junk: $out"; fail=1 ;;
-esac
-[ "$elapsed" -lt 10 ] || { echo "FAIL: dirty check took ${elapsed}s with huge target/"; fail=1; }
-rm "$tmp/pluto/new-source.rs"
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "huge-target + untracked source pull ok ($((SECONDS-start))s)"
+else
+  echo "FAIL: huge target/ + untracked source blocked pull"; fail=1
+fi
+[ $((SECONDS-start)) -lt 10 ] || { echo "FAIL: pull took $((SECONDS-start))s with huge target/"; fail=1; }
+grep -q '^src$' "$tmp/pluto/new-source.rs" \
+  || { echo "FAIL: untracked new-source.rs touched by pull"; fail=1; }
 
 # tracked file modified inside target/ still blocks (tracked pass has
 # no artifact excludes)
@@ -212,16 +216,15 @@ git -C "$tmp/pluto" -c user.email=t@t -c user.name=t commit -q -m scripts
 git -C "$tmp/pluto" push -q
 printf '#!/bin/sh\necho scratch\n' > "$tmp/pluto/scratch.sh"
 chmod +x "$tmp/pluto/build.sh" "$tmp/pluto/janitor.tok"
-# scratch.sh is untracked source: it blocks, mode-only files don't
-out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" && { echo "FAIL: untracked scratch.sh not refused"; fail=1; }
-case "$out" in
-  *"scratch.sh"*) echo "untracked-script refusal ok" ;;
-  *) echo "FAIL: refusal missing scratch.sh: $out"; fail=1 ;;
-esac
-case "$out" in
-  *"build.sh"*|*"janitor.tok"*) echo "FAIL: refusal lists mode-only files: $out"; fail=1 ;;
-esac
-rm "$tmp/pluto/scratch.sh"
+# scratch.sh is untracked source: it does not block, and neither
+# do the mode-only files beside it
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "untracked-script + mode-only pull ok"
+else
+  echo "FAIL: untracked scratch.sh or mode-only files blocked pull"; fail=1
+fi
+grep -q scratch "$tmp/pluto/scratch.sh" \
+  || { echo "FAIL: untracked scratch.sh touched by pull"; fail=1; }
 if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
   echo "mode-only pull ok"
 else
@@ -309,6 +312,143 @@ case "$out" in
   *) echo "FAIL: refusal missing file.txt: $out"; fail=1 ;;
 esac
 git -C "$tmp/pluto" checkout -q -- file.txt
+# untracked disk image / Cargo.lock / notes ride through an
+# unrelated upstream change untouched (rustv + tok-ui pull-all
+# refusals 2026-12-22)
+mkdir -p "$tmp/pluto/crates/tokui-wgpu"
+echo lock > "$tmp/pluto/crates/tokui-wgpu/Cargo.lock"
+echo disk > "$tmp/pluto/disk-riscv.img"
+echo mine > "$tmp/pluto/notes-untracked.txt"
+git -C "$tmp/upstream" pull -q
+echo unrelated > "$tmp/upstream/unrelated.txt"
+git -C "$tmp/upstream" add unrelated.txt
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qm unrelated
+git -C "$tmp/upstream" push -q
+if ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1; then
+  echo "untracked disk/Cargo.lock pull ok"
+else
+  echo "FAIL: untracked disk-riscv.img/Cargo.lock blocked pull"; fail=1
+fi
+grep -q '^disk$' "$tmp/pluto/disk-riscv.img" \
+  || { echo "FAIL: disk-riscv.img touched by pull"; fail=1; }
+grep -q '^lock$' "$tmp/pluto/crates/tokui-wgpu/Cargo.lock" \
+  || { echo "FAIL: Cargo.lock touched by pull"; fail=1; }
+[ -f "$tmp/pluto/unrelated.txt" ] || { echo "FAIL: unrelated upstream not pulled"; fail=1; }
+# exact collision: upstream adds a path that exists untracked
+# locally -> refuse by name, local file and HEAD untouched,
+# mode-only +x beside it not reset either
+echo mine > "$tmp/pluto/collide.txt"
+chmod +x "$tmp/pluto/build.sh"
+echo theirs > "$tmp/upstream/collide.txt"
+git -C "$tmp/upstream" add collide.txt
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qm collide
+git -C "$tmp/upstream" push -q
+head_before="$(git -C "$tmp/pluto" rev-parse HEAD)"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  && { echo "FAIL: untracked collision pull not refused"; fail=1; }
+case "$out" in
+  *"would overwrite untracked"*"collide.txt"*) echo "untracked-collision refusal ok" ;;
+  *) echo "FAIL: collision refusal unclear: $out"; fail=1 ;;
+esac
+grep -q '^mine$' "$tmp/pluto/collide.txt" \
+  || { echo "FAIL: colliding untracked file overwritten"; fail=1; }
+[ "$(git -C "$tmp/pluto" rev-parse HEAD)" = "$head_before" ] \
+  || { echo "FAIL: HEAD moved on collision refusal"; fail=1; }
+[ -x "$tmp/pluto/build.sh" ] || { echo "FAIL: mode-only +x reset on refused pull"; fail=1; }
+rm "$tmp/pluto/collide.txt"
+ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1 \
+  || { echo "FAIL: pull after removing collision"; fail=1; }
+grep -q '^theirs$' "$tmp/pluto/collide.txt" \
+  || { echo "FAIL: collide.txt not pulled after removal"; fail=1; }
+# ancestor collision: untracked file where upstream needs a dir
+echo mine > "$tmp/pluto/blocked-dir"
+mkdir -p "$tmp/upstream/blocked-dir"
+echo inner > "$tmp/upstream/blocked-dir/inner.txt"
+git -C "$tmp/upstream" add blocked-dir/inner.txt
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qm blocked-dir
+git -C "$tmp/upstream" push -q
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  && { echo "FAIL: ancestor collision pull not refused"; fail=1; }
+case "$out" in
+  *"would overwrite untracked"*"blocked-dir"*"blocked-dir/inner.txt"*)
+    echo "ancestor-collision refusal ok" ;;
+  *) echo "FAIL: ancestor collision refusal unclear: $out"; fail=1 ;;
+esac
+grep -q '^mine$' "$tmp/pluto/blocked-dir" \
+  || { echo "FAIL: ancestor untracked file overwritten"; fail=1; }
+rm "$tmp/pluto/blocked-dir"
+ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1 \
+  || { echo "FAIL: pull after removing ancestor collision"; fail=1; }
+[ -f "$tmp/pluto/blocked-dir/inner.txt" ] \
+  || { echo "FAIL: blocked-dir/inner.txt not pulled"; fail=1; }
+# directory collision: untracked dir where upstream adds a file
+mkdir -p "$tmp/pluto/thing"
+echo mine > "$tmp/pluto/thing/inner"
+echo theirs > "$tmp/upstream/thing"
+git -C "$tmp/upstream" add thing
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qm thing
+git -C "$tmp/upstream" push -q
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  && { echo "FAIL: directory collision pull not refused"; fail=1; }
+case "$out" in
+  *"would overwrite untracked"*"thing"*) echo "directory-collision refusal ok" ;;
+  *) echo "FAIL: directory collision refusal unclear: $out"; fail=1 ;;
+esac
+grep -q '^mine$' "$tmp/pluto/thing/inner" \
+  || { echo "FAIL: untracked dir contents overwritten"; fail=1; }
+rm -rf "$tmp/pluto/thing"
+ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1 \
+  || { echo "FAIL: pull after removing directory collision"; fail=1; }
+grep -q '^theirs$' "$tmp/pluto/thing" \
+  || { echo "FAIL: thing not pulled after removal"; fail=1; }
+# ignored untracked collision still refuses (file on disk is hers)
+printf 'ignored-collide.txt\n' >> "$tmp/upstream/.gitignore"
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qam ignore-pattern
+git -C "$tmp/upstream" push -q
+ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1 \
+  || { echo "FAIL: pull of ignore pattern"; fail=1; }
+echo mine > "$tmp/pluto/ignored-collide.txt"
+echo theirs > "$tmp/upstream/ignored-collide.txt"
+git -C "$tmp/upstream" add -f ignored-collide.txt
+git -C "$tmp/upstream" -c user.email=t@t -c user.name=t commit -qm ignored-collide
+git -C "$tmp/upstream" push -q
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  && { echo "FAIL: ignored untracked collision not refused"; fail=1; }
+case "$out" in
+  *"would overwrite untracked"*"ignored-collide.txt"*)
+    echo "ignored-collision refusal ok" ;;
+  *) echo "FAIL: ignored collision refusal unclear: $out"; fail=1 ;;
+esac
+grep -q '^mine$' "$tmp/pluto/ignored-collide.txt" \
+  || { echo "FAIL: ignored untracked file overwritten"; fail=1; }
+rm "$tmp/pluto/ignored-collide.txt"
+ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1 \
+  || { echo "FAIL: pull after removing ignored collision"; fail=1; }
+# staged tracked addition still blocks (tracked, not untracked)
+echo staged > "$tmp/pluto/staged.txt"
+git -C "$tmp/pluto" add staged.txt
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  && { echo "FAIL: staged tracked addition not refused"; fail=1; }
+case "$out" in
+  *"staged.txt"*) echo "staged-tracked refusal ok" ;;
+  *) echo "FAIL: staged refusal missing staged.txt: $out"; fail=1 ;;
+esac
+git -C "$tmp/pluto" reset -q -- staged.txt
+rm "$tmp/pluto/staged.txt"
+# fetch failure refuses before discarding gitignored rebuilds
+echo local-rebuild > "$tmp/pluto/build/browser"
+git -C "$tmp/pluto" remote set-url origin "$tmp/no-such-remote.git"
+out="$(ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull 2>&1)" \
+  && { echo "FAIL: fetch-failure pull not refused"; fail=1; }
+case "$out" in
+  *"fetch failed"*"nothing discarded"*) echo "fetch-failure refusal ok" ;;
+  *) echo "FAIL: fetch-failure refusal unclear: $out"; fail=1 ;;
+esac
+grep -q '^local-rebuild$' "$tmp/pluto/build/browser" \
+  || { echo "FAIL: gitignored rebuild discarded on fetch failure"; fail=1; }
+git -C "$tmp/pluto" remote set-url origin "$tmp/remote.git"
+ERIN_WORKSPACE="$tmp" ./erin.sh pluto pull >/dev/null 2>&1 \
+  || { echo "FAIL: pull after restoring remote"; fail=1; }
 rm -rf "$tmp"
 
 # verdict banners (Erin 2026-12-20): RUNNING first, verdict LAST line

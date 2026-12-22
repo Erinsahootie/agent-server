@@ -38,12 +38,14 @@ erin --list                           # JSON repo/action table
 ```
 
 Safety: never pushes, never deletes. Pull is fast-forward only and
-refuses a dirty tree (it tells you and stops; in the menu you can
-still pick an action). Untracked build output never blocks a pull:
-`target/`, `build/`, `builds/`, `dist/`, `node_modules/`, `__pycache__/` at any
-depth, `*.bak-box` backups, and built `runtime/*-runtime` binaries.
-Modified tracked files and real untracked source still refuse
-(including tracked files inside build dirs) — with one exception:
+refuses tracked content changes (it tells you and stops; in the menu
+you can still pick an action). Untracked files never block a pull by
+themselves — disk images, `Cargo.lock`, new source, build output all
+ride through untouched. The one exception: after fetching, if the
+incoming pull would overwrite an untracked path (or needs a directory
+where an untracked file sits), the pull refuses and names the path,
+so nothing on disk is ever clobbered. Modified tracked files still
+refuse (including tracked files inside build dirs) — with one exception:
 tracked files the repo itself gitignores are declared build output
 that got committed anyway (gist `build/browser*`, `build/` in its
 `.gitignore`); a local rebuild of those never blocks, it's printed
@@ -53,9 +55,9 @@ snapshot-push-644-then-chmod state — never block; they're reset
 before the pull (git itself would refuse an ff pull overwriting
 them) and the executable bit is re-applied after. After every
 pull/clone, tracked `*.sh` files are made executable, so scripts
-never need a manual chmod. The dirty check makes
-git skip artifact trees during its scan, so a huge `target/` can't
-make pull-all appear hung (pluto, 2026-12-19).
+never need a manual chmod. The dirty check only scans tracked
+files and the collision check only inspects incoming paths, so a
+huge `target/` can't make pull-all appear hung (pluto, 2026-12-19).
 Every command echoes with a `+` before it runs.
 Ctrl-C stops the current action.
 

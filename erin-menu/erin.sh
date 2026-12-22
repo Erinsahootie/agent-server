@@ -8,12 +8,13 @@
 #
 # Safety rules baked in:
 #   - never pushes, never deletes
-#   - pull is fast-forward only; dirty tree or diverged branch = refuse + report
-#     (untracked build output — target/, build/, builds/, dist/, node_modules/,
-#     __pycache__/ at any depth, *.bak-box backups, and built
-#     runtime/*-runtime binaries — never blocks; mode-only tracked
-#     changes (executable bit, content identical) never block either;
-#     content changes and real untracked source files still do)
+#   - pull is fast-forward only; tracked content changes or a diverged
+#     branch = refuse + report. Untracked files never block by
+#     themselves (disk-riscv.img, Cargo.lock, new source — Erin
+#     2026-12-22); the one exception is an untracked path the incoming
+#     pull would overwrite, checked after fetch, which refuses with
+#     the path named. Mode-only tracked changes (executable bit,
+#     content identical) never block either.
 #   - after a pull/clone, tracked *.sh files are made executable, so
 #     scripts that land 644 never need a manual chmod
 #   - every command is echoed before it runs; --dry-run only echoes
@@ -611,29 +612,13 @@ $(action_commands "$repo" "$action")
 EOF2
 }
 
-# Untracked build output never blocks a pull: target/ & friends at any
-# depth (pluto's target/ refused a pull on-box 2026-12-19; builds/
-# added for rustv's built kernel in builds/), *.bak-box
-# backups (rustos initramfs .bak-box copies blocked pull-all the same
-# day), and built runtime/*-runtime binaries (tok-ui's
-# runtime/tok-ui-runtime). Deliberately narrow: arbitrary untracked
-# binaries still block, as do modified tracked files and real
-# untracked source files.
-is_build_artifact() { # path
-  case "/$1" in
-    */target|*/target/*|*/build|*/build/*|*/builds|*/builds/*|\
-    */dist|*/dist/*|\
-    */node_modules|*/node_modules/*|*/__pycache__|*/__pycache__/*) return 0 ;;
-    *.bak-box|*.bak-box/*) return 0 ;;
-    */runtime/*-runtime)
-      # direct child of runtime/ only, not nested deeper
-      case "/$1" in
-        */runtime/*/*) return 1 ;;
-        *) return 0 ;;
-      esac ;;
-    *) return 1 ;;
-  esac
-}
+# Untracked files never block a pull by themselves (Erin
+# 2026-12-22: rustv's disk-riscv.img and tok-ui's
+# crates/tokui-wgpu/Cargo.lock refused pull-all though neither was
+# in the way). Only tracked content changes refuse. The one
+# untracked exception is a path the incoming pull would overwrite —
+# git would refuse that too, but with a wall of text; do_pull
+# fetches first and untracked_collisions names the exact paths.
 
 # Mode-only tracked change: content identical to HEAD in both index
 # and worktree, only the executable bit differs. Scripts land 644 via
@@ -690,36 +675,19 @@ ignored_tracked_paths() { # dir -> modified/deleted tracked-but-ignored paths
   done
 }
 
-blocking_status() { # dir -> porcelain lines that block a pull
+blocking_status() { # dir -> tracked porcelain lines that block a pull
   local line path
-  # Two passes, so git skips artifact trees during the scan instead of
-  # listing every file in them: the old single -uall pass enumerated
-  # pluto's whole target/ (100k+ files, then a bash loop over each)
-  # and pull-all appeared hung on-box 2026-12-19.
-  # Pass 1: tracked changes only, NO excludes — a modified tracked
-  # file blocks even inside target/ & friends, unless the repo
-  # gitignores it (declared build output, see is_ignored_tracked).
-  # Pass 2: untracked only (-uall so crates/x/target/ doesn't collapse
-  # to "?? crates/"), with pathspec excludes so git never descends
-  # into artifact dirs. is_build_artifact stays as belt-and-braces for
-  # shapes the globs miss (e.g. a plain file named "target").
-  {
-    git -C "$1" status --porcelain --untracked-files=no
-    git -C "$1" status --porcelain --untracked-files=all -- . \
-      ':(exclude,glob)**/target/**' ':(exclude,glob)**/build/**' \
-      ':(exclude,glob)**/builds/**' ':(exclude,glob)**/dist/**' \
-      ':(exclude,glob)**/node_modules/**' \
-      ':(exclude,glob)**/__pycache__/**' \
-      ':(exclude,glob)**/*.bak-box' ':(exclude,glob)**/*.bak-box/**' \
-      ':(exclude,glob)**/runtime/*-runtime' \
-      | grep '^??' || true
-  } | while IFS= read -r line; do
+  # Tracked changes only (--untracked-files=no, so a huge target/
+  # is never enumerated — pluto pull-all appeared hung 2026-12-19).
+  # A modified tracked file blocks even inside target/ & friends,
+  # unless mode-only or the repo gitignores it (declared build
+  # output, see is_ignored_tracked). Untracked files are not listed
+  # here at all; untracked_collisions handles the one case where
+  # they matter (incoming pull would overwrite them).
+  git -C "$1" status --porcelain --untracked-files=no | while IFS= read -r line; do
     path="${line:3}"
     path="${path##* -> }"
     path="${path%\"}"; path="${path#\"}"
-    if [ "${line:0:2}" = "??" ] && is_build_artifact "$path"; then
-      continue
-    fi
     case "${line:0:2}" in
       " M"|"M "|"MM")
         if is_mode_only "$1" "$path"; then continue; fi
@@ -728,6 +696,68 @@ blocking_status() { # dir -> porcelain lines that block a pull
         if is_ignored_tracked "$1" "$path"; then continue; fi ;;
     esac
     printf '%s\n' "$line"
+  done
+}
+
+# Is path an entry (file or tree) in HEAD? Incoming changes to a
+# tracked path are git's normal ff business; only paths HEAD does
+# not know can be untracked collisions.
+path_in_head() { # dir path
+  git -C "$1" rev-parse -q --verify HEAD >/dev/null 2>&1 || return 1
+  [ "$(git -C "$1" ls-tree --name-only HEAD -- ":(literal)$2" 2>/dev/null)" = "$2" ]
+}
+
+# Untracked paths the incoming ff pull (HEAD -> upstream, already
+# fetched) would overwrite, one per line as "untracked<TAB>incoming".
+# Checked per incoming destination instead of enumerating untracked
+# files, so target/ & friends are never walked. Covers: exact path
+# exists untracked (file, symlink, or a directory where a file must
+# land — even an empty one, git cannot create the file through it),
+# and an untracked file/symlink sitting where a directory must be
+# created. Ignored untracked files count too — git refuses those
+# overwrites as well, and the file on disk is Erin's either way.
+untracked_collisions() { # dir upstream
+  local dir="$1" upstream="$2" status path _old prefix rest
+  local -A seen=()
+  # Destination paths of incoming adds/modifies/renames/copies/
+  # type-changes; deletions overwrite nothing. -z so spaces and
+  # newlines in filenames survive. No HEAD yet (unborn branch):
+  # everything upstream is incoming.
+  {
+    if git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1; then
+      git -C "$dir" diff --name-status -z -M -C \
+        --diff-filter=AMRTC HEAD "$upstream" 2>/dev/null
+    else
+      git -C "$dir" ls-tree -r -z --name-only "$upstream" 2>/dev/null \
+        | while IFS= read -r -d '' path; do printf 'A\0%s\0' "$path"; done
+    fi
+  } | while IFS= read -r -d '' status; do
+    IFS= read -r -d '' path || break
+    case "$status" in
+      R*|C*) _old="$path"; IFS= read -r -d '' path || break ;;
+    esac
+    # exact destination already on disk but unknown to HEAD
+    if { [ -e "$dir/$path" ] || [ -L "$dir/$path" ]; } \
+       && ! path_in_head "$dir" "$path"; then
+      printf '%s\t%s\n' "$path" "$path"
+    fi
+    # an untracked file/symlink where a parent directory must go
+    prefix=""; rest="$path"
+    while case "$rest" in */*) true ;; *) false ;; esac; do
+      prefix="${prefix:+$prefix/}${rest%%/*}"
+      rest="${rest#*/}"
+      if { [ -L "$dir/$prefix" ] \
+           || { [ -e "$dir/$prefix" ] && [ ! -d "$dir/$prefix" ]; }; } \
+         && ! path_in_head "$dir" "$prefix"; then
+        printf '%s\t%s\n' "$prefix" "$path"
+      fi
+    done
+  done | while IFS=$'\t' read -r path rest; do
+    # de-dupe identical untracked paths (several incoming files can
+    # share one blocking parent)
+    [ -n "${seen[$path]:-}" ] && continue
+    seen["$path"]=1
+    printf '%s\t%s\n' "$path" "$rest"
   done
 }
 
@@ -776,8 +806,51 @@ do_pull() { # repo — fast-forward only, refuse dirty/diverged
   local blockers
   blockers="$(blocking_status "$dir")"
   if [ -n "$blockers" ]; then
-    echo "erin.sh: $repo has uncommitted changes — refusing to pull. Commit/stash first, or just run the action." >&2
+    echo "erin.sh: $repo has uncommitted tracked changes — refusing to pull. Commit/stash first, or just run the action." >&2
     printf '%s\n' "$blockers" | head -10 >&2
+    return 1
+  fi
+  # Fetch before discarding anything (mode-only resets and
+  # gitignored rebuilds below), so a refused pull — no upstream,
+  # fetch failure, diverged, or an untracked file in the incoming
+  # pull's way — leaves the tree exactly as found. Untracked files
+  # otherwise never block: disk images, Cargo.lock, new source all
+  # ride through a pull untouched (Erin 2026-12-22).
+  local upstream branch remote collisions cpath cincoming
+  upstream="$(git -C "$dir" rev-parse --abbrev-ref --symbolic-full-name '@{upstream}' 2>/dev/null)"
+  if [ -z "$upstream" ]; then
+    echo "erin.sh: $repo has no upstream branch — refusing to pull." >&2
+    return 1
+  fi
+  branch="$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null)"
+  remote=""
+  [ -n "$branch" ] && remote="$(git -C "$dir" config --get "branch.$branch.remote" 2>/dev/null)"
+  if [ "$remote" != "." ]; then
+    echo "+ git -C \"$dir\" fetch (checking what the pull would bring in)"
+    if ! git -C "$dir" fetch; then
+      echo "erin.sh: fetch failed for $repo — refusing to pull, nothing discarded." >&2
+      return 1
+    fi
+  fi
+  if git -C "$dir" rev-parse -q --verify HEAD >/dev/null 2>&1 \
+     && ! git -C "$dir" merge-base --is-ancestor HEAD "$upstream" 2>/dev/null \
+     && ! git -C "$dir" merge-base --is-ancestor "$upstream" HEAD 2>/dev/null; then
+    echo "erin.sh: $repo has diverged from $upstream — refusing to pull (ff-only), nothing discarded." >&2
+    return 1
+  fi
+  collisions="$(untracked_collisions "$dir" "$upstream")"
+  if [ -n "$collisions" ]; then
+    echo "erin.sh: $repo pull would overwrite untracked file(s) — refusing to pull. Move or commit them first, then pull again:" >&2
+    while IFS=$'\t' read -r cpath cincoming; do
+      [ -n "$cpath" ] || continue
+      if [ "$cpath" = "$cincoming" ]; then
+        echo "  ?? $cpath (incoming pull adds this path)" >&2
+      else
+        echo "  ?? $cpath (incoming pull needs this as a directory for $cincoming)" >&2
+      fi
+    done <<EOF
+$collisions
+EOF
     return 1
   fi
   # Mode-only changes don't block us, but git itself refuses an ff
@@ -819,7 +892,7 @@ EOF
   if ! git -C "$dir" pull --ff-only; then
     # put the executable bits back the way we found them
     for p in "${exec_paths[@]}"; do [ -e "$dir/$p" ] && chmod +x "$dir/$p" 2>/dev/null; done
-    echo "erin.sh: pull refused (diverged or no upstream) — no commits pulled." >&2
+    echo "erin.sh: pull refused — no commits pulled (see git output above)." >&2
     return 1
   fi
   echo "erin.sh: $repo now at $(git -C "$dir" log --oneline -1)"
