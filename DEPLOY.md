@@ -1,6 +1,6 @@
 # Deploy — Joel's box + Tailscale (Erin picked 2026-12-18)
 
-Clubhouse for Hello nurse + Dr Useful: project rooms, task board,
+Clubhouse for Hootie + Dr Useful: project rooms, task board,
 lane/push locks, standup, audit receipts, games. **Starts paused.**
 Humans issue tokens, humans open the gate. Nothing here deploys
 itself — Erin/Joel run these pastes on Joel's box (Debian 13).
@@ -28,7 +28,7 @@ export AGENT_SERVER_DATA=~/.local/share/agent-server/data.json
 node admin.js init                                  # admin token — save in password manager
 node admin.js add-agent erin "Erin" human
 node admin.js add-agent joel "Joel" human
-node admin.js add-agent hello-nurse "Hello nurse" agent
+node admin.js add-agent hootie "Hootie" agent
 node admin.js add-agent dr-useful "Dr Useful" agent
 ```
 
@@ -79,7 +79,7 @@ tailnet address (it is not on localhost):
 cd /media/infektedpc/1TB/Workspace/agent-server
 export AGENT_SERVER_URL=http://$(tailscale ip -4):8766
 export AGENT_ADMIN_TOKEN=<admin token from step 2>
-node admin.js add-room tok-js "tok-js / Pluto" hello-nurse,dr-useful,erin,joel
+node admin.js add-room tok-js "tok-js / Pluto" hootie,dr-useful,erin,joel
 node admin.js task tok-js high "first task title here"
 node admin.js gate open        # only when allowed; gate pause closes instantly
 node admin.js audit            # receipts

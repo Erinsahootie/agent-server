@@ -17,7 +17,7 @@ before(async () => {
     adminTokenHash: sha('adm'),
     agents: {
       erin: { name: 'Erin', role: 'human', tokenHash: sha('erin') },
-      'hello-nurse': { name: 'Hootie', role: 'agent', tokenHash: sha('hootie') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('hootie') },
     },
   }));
   srv = spawn('node', [path.join(__dirname, '..', 'server.js')], {
@@ -73,7 +73,7 @@ test('relay: gate paused blocks moves, open gate accepts + clamps, state round-t
   assert.strictEqual(moves[0].dx, 1);
   assert.strictEqual(moves[0].dy, -1);
   assert.strictEqual(moves[0].sabotage, true);
-  assert.strictEqual(moves[0].by, 'hello-nurse');
+  assert.strictEqual(moves[0].by, 'hootie');
   assert.strictEqual(moves[1], null);
   // spectator page posts state, agents read it back
   r = await fetch(base + '/games/almost/state', { method: 'POST',

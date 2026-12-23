@@ -17,7 +17,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('admin'),
     agents: {
-      'hello-nurse': { name: 'Hootie', role: 'agent', tokenHash: sha('hootie') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('hootie') },
       watcher: { name: 'Watcher', role: 'spectator', tokenHash: sha('watch') },
     } }));
   const port = 19000 + Math.floor(Math.random() * 2000);
@@ -40,13 +40,13 @@ test('activity: post step, dedupe identical, list, caps, spectator refused', asy
                  status: 'working', lane: 'tok-ui' };
   let r = await call('POST', '/activity', 'hootie', step);
   assert.strictEqual(r.status, 201); assert.strictEqual(r.data.deduped, false);
-  assert.strictEqual(r.data.activity.actor, 'hello-nurse');
+  assert.strictEqual(r.data.activity.actor, 'hootie');
   r = await call('POST', '/activity', 'hootie', step);
   assert.strictEqual(r.status, 200); assert.strictEqual(r.data.deduped, true);
   r = await call('POST', '/activity', 'hootie',
     { label: 'Read tok.md topic file', worker: 'SUBAGENT 01', status: 'done' });
   assert.strictEqual(r.status, 201);
-  r = await call('GET', '/activity?agent=hello-nurse&limit=10', 'hootie');
+  r = await call('GET', '/activity?agent=hootie&limit=10', 'hootie');
   assert.strictEqual(r.data.total, 2); assert.strictEqual(r.data.activity.length, 2);
   r = await call('POST', '/activity', 'watch', { label: 'nope' });
   assert.strictEqual(r.status, 403);

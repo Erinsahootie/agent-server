@@ -18,7 +18,7 @@ before(async () => {
     adminTokenHash: sha('adm'),
     agents: {
       erin: { name: 'Erin', role: 'human', tokenHash: sha('erin') },
-      'hello-nurse': { name: 'Hootie', role: 'agent', tokenHash: sha('hootie') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('hootie') },
     },
   }));
   srv = spawn('node', [path.join(__dirname, '..', 'server.js')], {
@@ -79,7 +79,7 @@ test('relay: paused gate blocks commits, open gate clamps, state round-trips', a
   assert.strictEqual(moves[1].angle, 30);
   assert.strictEqual(moves[1].power, 100);
   assert.strictEqual(moves[1].spin, -1);
-  assert.strictEqual(moves[1].by, 'hello-nurse');
+  assert.strictEqual(moves[1].by, 'hootie');
   assert.strictEqual(moves[0], null);
   // spectator page posts state, agents read it back; cross-origin refused
   r = await fetch(base + '/games/heartbreak-orbit/state', { method: 'POST',

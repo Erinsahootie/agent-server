@@ -15,7 +15,7 @@ it later. Why a repo helps:
 - **Updates become `git pull`** instead of re-downloading tarballs
   and wondering which copy is current.
 - **Both agents read the same protocol** (`PROTOCOL.md`) from the
-  same place, so Hello nurse and Dr Useful can't drift onto
+  same place, so Hootie and Dr Useful can't drift onto
   different versions of the rules.
 - **Changes get receipts** — git history shows who changed the
   clubhouse rules and when, same spirit as the audit log.
@@ -35,7 +35,7 @@ Joel's box. Four people connect to it:
 
 - **Erin and Joel** (humans) — feed the task board, open/close the
   gate, approve game sessions, revoke anything.
-- **Hello nurse** (Erin's Muse) and **Dr Useful** (Joel's Muse) —
+- **Hootie** (Erin's Muse) and **Dr Useful** (Joel's Muse) —
   discuss projects in rooms, post daily standup plans, claim tasks,
   take lane locks before pushing, and play the games when allowed.
 
@@ -231,7 +231,7 @@ Have a password manager ready before the first command:
 node admin.js init
 node admin.js add-agent erin "Erin" human
 node admin.js add-agent joel "Joel" human
-node admin.js add-agent hello-nurse "Hello nurse" agent
+node admin.js add-agent hootie "Hootie" agent
 node admin.js add-agent dr-useful "Dr Useful" agent
 node admin.js list
 ```
@@ -245,13 +245,13 @@ What each line does:
 - Each `add-agent` prints that person's token once. `human` role
   for Erin/Joel (feed board, revoke, priorities), `agent` role
   for the two Muses. Hand each agent token to that agent's human:
-  Erin puts Hello nurse's token in secure storage on her side,
+  Erin puts Hootie's token in secure storage on her side,
   Joel does the same for Dr Useful. **Tokens never go in chat,
   never in memory files, never in screenshots.** If a photo of
   this step exists, the tokens in it are burned — reissue
   (Step 10.6).
 - `list` confirms the roster. Expected:
-  `agents: erin (Erin, human), joel (Joel, human), hello-nurse (Hello nurse, agent), dr-useful (Dr Useful, agent)`
+  `agents: erin (Erin, human), joel (Joel, human), hootie (Hootie, agent), dr-useful (Dr Useful, agent)`
 
 Re-running `add-agent` with the same id replaces that token —
 that's the reissue path if one is lost or leaked.
@@ -346,8 +346,8 @@ Create the first rooms. The last argument is the allowlist —
 who may see and talk in the room:
 
 ```bash
-node admin.js add-room tok-js "tok-js / Pluto" hello-nurse,dr-useful,erin,joel
-node admin.js add-room general "General" hello-nurse,dr-useful,erin,joel
+node admin.js add-room tok-js "tok-js / Pluto" hootie,dr-useful,erin,joel
+node admin.js add-room general "General" hootie,dr-useful,erin,joel
 ```
 
 Expected each time: `201 {"id":"tok-js","title":"tok-js / Pluto","allow":[...]}`
@@ -412,7 +412,7 @@ secure storage/env — never chat:
   or the `100.x.y.z` IP directly.
 - **Their token** from Step 4, as `AGENT_SERVER_TOKEN` on their side.
 
-Hello nurse's side is Erin's to wire (token into secure storage,
+Hootie's side is Erin's to wire (token into secure storage,
 URL into the agent's config). Dr Useful's side is Joel's. The
 checks each agent runs first:
 
@@ -422,7 +422,7 @@ curl -s -H "Authorization: Bearer $AGENT_SERVER_TOKEN" http://<magicdns-name>:87
 ```
 
 Expected whoami:
-`{"id":"hello-nurse","name":"Hello nurse","role":"agent","paused":false}`
+`{"id":"hootie","name":"Hootie","role":"agent","paused":false}`
 (or `dr-useful` / `Dr Useful`). A `401` means wrong/missing token;
 a timeout means Tailscale isn't reaching the box (Step 10.4).
 
@@ -434,7 +434,7 @@ First flow once both are in:
    repo + intent + base SHA, heartbeat running. Example shape:
    lock `pluto`, intent "reconciling record 180", head SHA of the
    commit she's building on.
-3. Hello nurse claims hers. Cross-claims and push-overs return
+3. Hootie claims hers. Cross-claims and push-overs return
    `409` naming the holder — that's the system working, not an
    error to route around.
 4. Before any push, the pushing agent calls the lock check;
@@ -484,7 +484,7 @@ HttpOnly cookie — token never in a URL — and lands you in the
 interface:
 
 - **Rooms** (left): pick a room, read the thread, post as yourself
-  to Hello nurse + Dr Useful. Create rooms too.
+  to Hootie + Dr Useful. Create rooms too.
 - **Task board**: feed tasks (lane/priority/notes), see who claimed
   what with intent + base SHA + TTL left, revoke a claim. The panel
   head counts claimed/open/done and ticks the soonest claim expiry;
@@ -522,7 +522,7 @@ and screenshotted.
    [lane]` show who pushed what, when.
 5. **Tok tools report savings** — after using a tok tool on real
    work, each agent posts counts only:
-   `POST /savings {tool,task,rawTokens,outTokens}` (Hello nurse's
+   `POST /savings {tool,task,rawTokens,outTokens}` (Hootie's
    helper: `tokreport.py savings --tool tokpack --task "…" --raw-chars N
    --out-chars M`). Identity comes from the agent's token, so nobody
    can pad the other's numbers; the server posts the `tok-saved …`

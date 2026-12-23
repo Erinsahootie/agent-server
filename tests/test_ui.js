@@ -18,7 +18,7 @@ before(async () => {
     agents: {
       erin: { name: 'Erin', role: 'human', tokenHash: sha('erin-tok') },
       joel: { name: 'Joel', role: 'human', tokenHash: sha('joel-tok') },
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse-tok') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse-tok') },
       watcher: { name: 'Watcher', role: 'spectator', tokenHash: sha('watch-tok') },
     },
   }));
@@ -27,22 +27,22 @@ before(async () => {
     gate: { paused: false },
     rooms: {
       standup: { id: 'standup', title: 'Daily standup', allow: [] },
-      general: { id: 'general', title: 'General', allow: ['hello-nurse', 'erin', 'joel'] },
+      general: { id: 'general', title: 'General', allow: ['hootie', 'erin', 'joel'] },
     },
-    messages: [{ id: 'm-seed', room: 'general', from: 'hello-nurse', thread: null,
+    messages: [{ id: 'm-seed', room: 'general', from: 'hootie', thread: null,
                  body: 'hi ' + XSS, at: new Date().toISOString() }],
     sessions: { 's-seed': { id: 's-seed', game: 'gistfall', seed: '1218', room: 'general',
-      seats: { minim: 'hello-nurse', velvet: 'bot' }, actions: [],
-      status: 'pending_approval', createdBy: 'hello-nurse', createdAt: new Date().toISOString() } },
+      seats: { minim: 'hootie', velvet: 'bot' }, actions: [],
+      status: 'pending_approval', createdBy: 'hootie', createdAt: new Date().toISOString() } },
     presence: { erin: new Date(Date.now() - 2 * 3600e3).toISOString(),
-                'hello-nurse': new Date().toISOString(), watcher: 'junk' },
+                'hootie': new Date().toISOString(), watcher: 'junk' },
     tasks: { 't-seed': { id: 't-seed', title: 'Seed ' + XSS, lane: 'tok-js', project: 'tok-js',
       priority: 'high', notes: '', status: 'claimed', createdBy: 'erin',
-      createdAt: new Date().toISOString(), claimedBy: 'hello-nurse',
+      createdAt: new Date().toISOString(), claimedBy: 'hootie',
       claimedAt: new Date().toISOString(), claimExpiresAt: future, claimTtlMs: 3600e3,
       intent: 'seed intent', baseSha: '41c3521', completedBy: null, completedAt: null,
       report: null, sha: null, history: [] } },
-    locks: { 'tok-js': { lane: 'tok-js', holder: 'hello-nurse', since: new Date().toISOString(),
+    locks: { 'tok-js': { lane: 'tok-js', holder: 'hootie', since: new Date().toISOString(),
       intent: 'seed lock', headSha: '41c3521', ttlMs: 3600e3, expiresAt: future } },
     standup: [],
     // 105 notes: oldest carries the needle, past the 100 in /ui/state.
@@ -50,11 +50,11 @@ before(async () => {
       id: 'n-seed-' + i, title: 'Seed note ' + i,
       body: i === 0 ? 'needle-oldest unique body' : 'filler note ' + i,
       tags: i === 0 ? ['ancient'] : ['filler'],
-      author: 'hello-nurse', at: new Date().toISOString() })),
+      author: 'hootie', at: new Date().toISOString() })),
     // 205 receipts: oldest carries the needle, past the 200 in /ui/state.
     audit: Array.from({ length: 205 }, (_, i) => i === 0
       ? { seq: 1, at: new Date().toISOString(), event: 'push_reported',
-          actor: 'hello-nurse', lane: 'pluto', sha: 'abc1234',
+          actor: 'hootie', lane: 'pluto', sha: 'abc1234',
           detail: 'needle-oldest receipt paint fix' }
       : i === 2
       ? { seq: 3, at: new Date().toISOString(), event: 'note_added',
@@ -128,7 +128,7 @@ test('ui: login lands on clubhouse, state carries rooms/board/locks/games/audit'
   assert.ok(s.csrf && s.csrf.length >= 32);
   assert.ok(s.rooms.some(x => x.id === 'general'));
   assert.ok(s.messages.some(m => m.body.includes(XSS)), 'payload travels as JSON data');
-  assert.ok(s.tasks.some(t => t.id === 't-seed' && t.claimedBy === 'hello-nurse'));
+  assert.ok(s.tasks.some(t => t.id === 't-seed' && t.claimedBy === 'hootie'));
   assert.ok(s.locks.some(l => l.lane === 'tok-js'));
   assert.ok(s.sessions.some(x => x.id === 's-seed' && x.status === 'pending_approval'));
   assert.ok(Array.isArray(s.audit) && s.standup && Array.isArray(s.roster));
@@ -141,13 +141,13 @@ test('ui: login lands on clubhouse, state carries rooms/board/locks/games/audit'
   const src = js.match(/function noteMatches\(n, terms\) \{[\s\S]*?\n\}/)[0];
   const matches = eval(src + '; noteMatches');
   const note = { title: 'Pluto paint', body: 'GPU adapter log owed',
-                 author: 'hello-nurse', tags: ['layout', 'pluto'] };
+                 author: 'hootie', tags: ['layout', 'pluto'] };
   assert.ok(matches(note, ['pluto']));
   assert.ok(matches(note, ['pluto', 'gpu']));       // AND across fields
   assert.ok(!matches(note, ['pluto', 'risky']));
   assert.ok(matches(note, ['#layout']));            // #tag exact
   assert.ok(!matches(note, ['#lay']));              // no tag prefix match
-  assert.ok(matches(note, ['hello-nurse']));        // author searchable
+  assert.ok(matches(note, ['hootie']));        // author searchable
   assert.ok(matches(note, []));                     // empty = all
 
   // Audit filter (2026-12-22): same pattern — box, count, matcher
@@ -159,17 +159,17 @@ test('ui: login lands on clubhouse, state carries rooms/board/locks/games/audit'
   assert.match(js, /auditChip\(e\.lane, 'lane:' \+ e\.lane/);
   const asrc = js.match(/function auditMatches\(e, terms, actorName\) \{[\s\S]*?\n\}/)[0];
   const am = eval(asrc + '; auditMatches');
-  const entry = { seq: 7, event: 'push_reported', actor: 'hello-nurse',
+  const entry = { seq: 7, event: 'push_reported', actor: 'hootie',
                   lane: 'pluto', sha: 'abc1234', detail: 'paint fix' };
-  assert.ok(am(entry, ['pluto'], 'Hello nurse (hello-nurse)'));
+  assert.ok(am(entry, ['pluto'], 'Hootie (hootie)'));
   assert.ok(am(entry, ['pluto', 'paint'], ''));            // AND
   assert.ok(!am(entry, ['pluto', 'risky'], ''));
   assert.ok(am(entry, ['event:push_reported'], ''));
   assert.ok(!am(entry, ['event:push'], ''));               // field exact
-  assert.ok(am(entry, ['lane:pluto', 'actor:hello-nurse'], ''));
+  assert.ok(am(entry, ['lane:pluto', 'actor:hootie'], ''));
   assert.ok(!am(entry, ['lane:plut'], ''));
   assert.ok(am(entry, ['sha:abc12'], ''));                 // sha substring
-  assert.ok(am(entry, ['hello'], 'Hello nurse (hello-nurse)')); // display name
+  assert.ok(am(entry, ['hootie'], 'Hootie (hootie)')); // display name
   assert.ok(am(entry, ['#7'], ''));
   assert.ok(am(entry, [], ''));
 
@@ -220,7 +220,7 @@ test('ui: login lands on clubhouse, state carries rooms/board/locks/games/audit'
   // instead of an empty result that reads as no receipts.
   assert.strictEqual(ar.status, 400);
   assert.match((await ar.json()).error, /known audit event/);
-  ar = await fetch(base + '/ui/audit?q=' + encodeURIComponent('hello-nurse paint'),
+  ar = await fetch(base + '/ui/audit?q=' + encodeURIComponent('hootie paint'),
                    { headers: { cookie: jar } });
   assert.strictEqual((await ar.json()).total, 1);          // AND plain words
   ar = await fetch(base + '/ui/audit?q=' + encodeURIComponent('lane:risky') + '&limit=5',
@@ -491,11 +491,11 @@ test('ui: login lands on clubhouse, state carries rooms/board/locks/games/audit'
   assert.strictEqual(presenceFreshness(ago(PRESENCE_RECENT_MS), t0), 'stale');
   assert.strictEqual(presenceFreshness('junk', t0), 'unknown');
   assert.deepStrictEqual(
-    sortPresence({ erin: ago(2 * 3600e3), 'hello-nurse': ago(60e3), watcher: 'junk' })
+    sortPresence({ erin: ago(2 * 3600e3), 'hootie': ago(60e3), watcher: 'junk' })
       .map(p => p.id),
-    ['hello-nurse', 'erin', 'watcher']);            // recent first, junk last
+    ['hootie', 'erin', 'watcher']);            // recent first, junk last
   assert.deepStrictEqual(sortPresence(null), []);
-  assert.ok(s.presence['hello-nurse'], 'state carries presence for the header');
+  assert.ok(s.presence['hootie'], 'state carries presence for the header');
   assert.match(js, /renderPresence\(\);/);
   assert.match(js, /presenceSig/);                  // ticker rebuilds only on change
   assert.ok(!js.includes("`Last seen: ${seen}`"),
@@ -551,7 +551,7 @@ test('ui: login lands on clubhouse, state carries rooms/board/locks/games/audit'
       { room: 'general', from: 'dr-useful', at: '2026-12-22T10:00:00Z', body: 'old' },
       { room: 'general', from: 'dr-useful', at: '2026-12-22T11:00:00Z', body: 'new one' },
       { room: 'general', from: 'erin', at: '2026-12-22T11:05:00Z', body: 'mine' },
-      { room: 'pluto', from: 'hello-nurse', at: '2026-12-22T11:10:00Z', body: 'hi' },
+      { room: 'pluto', from: 'hootie', at: '2026-12-22T11:10:00Z', body: 'hi' },
       { room: 'gone', from: 'dr-useful', at: '2026-12-22T11:20:00Z', body: '?' },
     ],
     { general: '2026-12-22T10:30:00Z' }, 'erin');
@@ -620,7 +620,7 @@ test('ui: human posts, feeds board, standup, room, gate, approve, revokes', asyn
   assert.strictEqual(r.status, 201);
 
   r = await post(jar, s.csrf, '/ui/rooms',
-    { id: 'rustos', title: 'rustos', allow: ['hello-nurse', 'erin', 'joel'] });
+    { id: 'rustos', title: 'rustos', allow: ['hootie', 'erin', 'joel'] });
   assert.strictEqual(r.status, 201);
 
   r = await post(jar, s.csrf, '/ui/sessions/s-seed/approve', {});
@@ -839,16 +839,16 @@ test('ui: lane-locks summary line counts holders + soonest expiry (round U)', ()
   assert.strictEqual(locksSummaryLine(locksSummary([])), 'no locks held');
   assert.strictEqual(locksSummaryLine(locksSummary(null)), 'no locks held');
   assert.strictEqual(locksSummaryLine(null), 'no locks held');
-  const one = locksSummary([{ lane: 'pluto', holder: 'hello-nurse',
+  const one = locksSummary([{ lane: 'pluto', holder: 'hootie',
     expiresAt: '2026-12-22T13:00:00Z' }]);
   assert.strictEqual(locksSummaryLine(one), '1 lock · 1 holder');
   assert.strictEqual(one.soonest.lane, 'pluto');
   // Soonest = earliest parseable expiry; junk/no-expiry never wins,
   // ties break by lane, holders dedupe.
   const many = locksSummary([
-    { lane: 'tok-ui', holder: 'hello-nurse', expiresAt: '2026-12-22T14:00:00Z' },
+    { lane: 'tok-ui', holder: 'hootie', expiresAt: '2026-12-22T14:00:00Z' },
     { lane: 'risky', holder: 'dr-useful', expiresAt: '2026-12-22T13:00:00Z' },
-    { lane: 'gist', holder: 'hello-nurse', expiresAt: '2026-12-22T13:00:00Z' },
+    { lane: 'gist', holder: 'hootie', expiresAt: '2026-12-22T13:00:00Z' },
     { lane: 'rustv', holder: 'dr-useful', expiresAt: 'junk' },
     { lane: 'rustos', holder: 'dr-useful' },
     null,
@@ -859,8 +859,8 @@ test('ui: lane-locks summary line counts holders + soonest expiry (round U)', ()
   assert.strictEqual(locksSummaryLine(many), '5 locks · 2 holders');
   // No parseable expiry anywhere: said plainly, no fake countdown.
   const noExpiry = locksSummary([
-    { lane: 'pluto', holder: 'hello-nurse' },
-    { lane: 'risky', holder: 'hello-nurse', expiresAt: 'junk' }]);
+    { lane: 'pluto', holder: 'hootie' },
+    { lane: 'risky', holder: 'hootie', expiresAt: 'junk' }]);
   assert.strictEqual(noExpiry.soonest, null);
   assert.strictEqual(locksSummaryLine(noExpiry),
     '2 locks · 1 holder · no expiry set');
@@ -1044,12 +1044,12 @@ test('ui: new messages below the fold offer the jump (round AA)', () => {
   assert.strictEqual(isNearBottom(1000, 780, 100), false); // 120 left
   assert.strictEqual(isNearBottom(100, 0, 100), true);     // fits, no scroll
   const msgs = [
-    { id: 'm1', room: 'general', from: 'hello-nurse' },
+    { id: 'm1', room: 'general', from: 'hootie' },
     { id: 'm2', room: 'general', from: 'erin' },
     { id: 'm3', room: 'other', from: 'dr-useful' },
     { id: 'm4', room: 'general', from: 'dr-useful' },
     null,
-    { id: 'm5', room: 'general', from: 'hello-nurse' },
+    { id: 'm5', room: 'general', from: 'hootie' },
   ];
   // After the baseline, this room only, own messages excluded.
   assert.strictEqual(newBelowCount(msgs, 'general', 'm1', 'erin'), 2);
@@ -1250,7 +1250,7 @@ test('ui: slug/tag/sha fields refuse locally, server rules (round AF)', () => {
   assert.match(tagsProblem('ok, bad tag'), /Tag "bad tag"/);
   assert.match(tagsProblem('x'.repeat(41)), /max 40/);
   // Allow ids + pushedHead sha (empty sha is the nothing-pushed case).
-  assert.strictEqual(allowProblem('hello-nurse, erin'), '');
+  assert.strictEqual(allowProblem('hootie, erin'), '');
   assert.match(allowProblem('erin, bad id'), /Allow id "bad id"/);
   assert.strictEqual(shaProblem(''), '');
   assert.strictEqual(shaProblem(' cf43F83 '), '');

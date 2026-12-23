@@ -25,7 +25,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('useful') },
       erin: { name: 'Erin', role: 'human', tokenHash: sha('erin') },
       watcher: { name: 'Watcher', role: 'spectator', tokenHash: sha('watch') },
@@ -36,7 +36,7 @@ before(async () => {
   // reporting-back feature landed (2141e1c), not clubhouse creation.
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({
     gate: { paused: true },
-    rooms: { general: { id: 'general', title: 'General', allow: ['hello-nurse', 'dr-useful'] } },
+    rooms: { general: { id: 'general', title: 'General', allow: ['hootie', 'dr-useful'] } },
     messages: [{ id: 'm-1', room: 'general', from: 'erin', thread: null,
                  body: 'clubhouse born', at: '2026-12-18T18:30:00.000Z' }],
     sessions: {}, presence: {}, tasks: {}, locks: {}, standup: [], audit: [],
@@ -77,7 +77,7 @@ test('savings: posts accumulate, breakdowns split, room line + audit land', asyn
 
   const r1 = await nurse.reportSavings(
     { tool: 'tokpack', task: 'pluto build paths', rawTokens: 30864, outTokens: 586 });
-  assert.strictEqual(r1.entry.agent, 'hello-nurse');
+  assert.strictEqual(r1.entry.agent, 'hootie');
   assert.strictEqual(r1.entry.savedTokens, 30278);
   assert.strictEqual(r1.entry.estimated, true);
   assert.strictEqual(r1.total.totalSavedTokens, 30278);
@@ -99,7 +99,7 @@ test('savings: posts accumulate, breakdowns split, room line + audit land', asyn
   assert.strictEqual(w.totalRawTokens, 30864 + 5000 + 2000);
   assert.strictEqual(w.reports, 3);
   assert.deepStrictEqual(w.byAgent.map(a => [a.agent, a.savedTokens, a.reports]),
-    [['hello-nurse', 30278 + 1800, 2], ['dr-useful', 4500, 1]]);
+    [['hootie', 30278 + 1800, 2], ['dr-useful', 4500, 1]]);
   assert.deepStrictEqual(w.byTool.map(t => [t.tool, t.savedTokens, t.reports]),
     [['tokpack', 30278, 1], ['tokdigest', 4500 + 1800, 2]]);
   assert.strictEqual(w.recent[0].task, 'test log');
@@ -151,7 +151,7 @@ test('savings: widget visible to spectator cookie on UI state + standup page', a
   assert.doesNotMatch(html, /seed estimate/);
   assert.match(html, /since 12-19-2026/); // display MM-DD-YYYY (Erin)
   assert.doesNotMatch(html, /since 2026-12-19/);
-  assert.match(html, /hello-nurse/); assert.match(html, /tokdigest/);
+  assert.match(html, /hootie/); assert.match(html, /tokdigest/);
 
   const ui = await (await fetch(base + '/ui/state', { headers: { cookie: jar } })).json();
   assert.strictEqual(ui.savings.totalSavedTokens, 36578);

@@ -14,7 +14,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('useful') },
       'erin': { name: 'Erin', role: 'human', tokenHash: sha('erin') },
       'joel': { name: 'Joel', role: 'spectator', tokenHash: sha('joel') },
@@ -47,7 +47,7 @@ test('human task posting + agent claim + complete flow; agents cannot self-assig
   await assert.rejects(nurse.postTask({ title: 'self-assigned', lane: 'pluto' }), /403/);
   const t = await erin.postTask({ title: 'Pluto GPU adapter log proof', project: 'pluto', priority: 'urgent' });
   const claimed = await nurse.claimTask(t.id, 'wiring adapter log', 60_000);
-  assert.strictEqual(claimed.status, 'claimed'); assert.strictEqual(claimed.claimedBy, 'hello-nurse');
+  assert.strictEqual(claimed.status, 'claimed'); assert.strictEqual(claimed.claimedBy, 'hootie');
   assert.ok(claimed.claimExpiresAt > claimed.claimedAt);
   const done = await nurse.completeTask(t.id, 'gate 6/6, log line proven', '8db866a');
   assert.strictEqual(done.status, 'done'); assert.strictEqual(done.sha, '8db866a');
@@ -58,7 +58,7 @@ test('human task posting + agent claim + complete flow; agents cannot self-assig
 test('claim conflict rejected visibly with holder named', async () => {
   const t = await erin.postTask({ title: 'Merge Conflict regression bracket', lane: 'tok-js' });
   await nurse.claimTask(t.id, 'running bracket', 60_000);
-  await assert.rejects(useful.claimTask(t.id, 'also mine'), /409.*hello-nurse/);
+  await assert.rejects(useful.claimTask(t.id, 'also mine'), /409.*hootie/);
   await assert.rejects(useful.completeTask(t.id, 'done?'), /409/);
   // human revoke frees it for the other agent
   const revoked = await erin.revokeTask(t.id);
@@ -70,8 +70,8 @@ test('claim conflict rejected visibly with holder named', async () => {
 
 test('lane/push lock: conflict rejected, check-before-push, release frees', async () => {
   const lock = await nurse.acquireLock('pluto', 'pushing R6-R21 merge', 60_000);
-  assert.strictEqual(lock.holder, 'hello-nurse'); assert.ok(lock.since && lock.intent);
-  await assert.rejects(useful.acquireLock('pluto', 'pushing CI fix'), /409.*hello-nurse.*pushing R6-R21/);
+  assert.strictEqual(lock.holder, 'hootie'); assert.ok(lock.since && lock.intent);
+  await assert.rejects(useful.acquireLock('pluto', 'pushing CI fix'), /409.*hootie.*pushing R6-R21/);
   await assert.rejects(useful.checkLock('pluto'), /409.*do not push over/);
   assert.strictEqual((await nurse.checkLock('pluto')).ok, true);
   await assert.rejects(useful.releaseLock('pluto'), /409/);
@@ -130,11 +130,11 @@ test('standup: plans + priorities + summary endpoint and HTML page render', asyn
   const sum = await erin.standupSummary();
   assert.ok(sum.priorities.includes('tok-WASM both directions'));
   assert.strictEqual(sum.plans.length, 2);
-  assert.ok(sum.intendedPushes.some(x => x.from === 'hello-nurse'));
+  assert.ok(sum.intendedPushes.some(x => x.from === 'hootie'));
   assert.ok(sum.blockers.some(x => x.blocker.includes('Pluto lock')));
   assert.ok(sum.tasks.claimed.some(x => x.id === t.id));
   assert.ok(sum.tasks.doneToday.some(x => x.sha === '8db866a'));
-  assert.ok(sum.locks.some(l => l.lane === 'tok-js' && l.holder === 'hello-nurse'));
+  assert.ok(sum.locks.some(l => l.lane === 'tok-js' && l.holder === 'hootie'));
 
   // Reposted priority shows once on the page (display dedupe only;
   // the summary JSON above still carries every entry).
@@ -143,7 +143,7 @@ test('standup: plans + priorities + summary endpoint and HTML page render', asyn
   assert.strictEqual(html.status, 200);
   const page = await html.text();
   assert.match(page, /Standup/); assert.match(page, /tok-WASM both directions/);
-  assert.match(page, /hello-nurse/); assert.match(page, /Lane \/ push locks/);
+  assert.match(page, /hootie/); assert.match(page, /Lane \/ push locks/);
   // Standup readability (2026-12-22): friendly date, counts line +
   // heading counts, blockers before pushes, lock TTL labelled as a
   // page-load snapshot with a friendly expiry, deduped repost.
@@ -169,7 +169,7 @@ test('standup: plans + priorities + summary endpoint and HTML page render', asyn
 
   // standup also lands as discussion in #standup for spectators
   const msgs = await new Client(URL_, 'joel').messages('standup');
-  assert.ok(msgs.messages.some(m => m.from === 'hello-nurse' && /Plan:/.test(m.body)));
+  assert.ok(msgs.messages.some(m => m.from === 'hootie' && /Plan:/.test(m.body)));
   await nurse.releaseLock('tok-js');
 });
 
@@ -255,7 +255,7 @@ test('room allow/title + ui blockers + savings tool caps refuse, change nothing 
     { id: 'r'.repeat(41), title: 'x', allow: [] },
     { id: 'ak-room', title: 'x'.repeat(201), allow: [] },
     { id: 'ak-room', title: {}, allow: [] },
-    { id: 'ak-room', title: 'x', allow: 'hello-nurseX' },
+    { id: 'ak-room', title: 'x', allow: 'hootieX' },
     { id: 'ak-room', title: 'x', allow: ['hello nurse'] },
     { id: 'ak-room', title: 'x', allow: ['a'.repeat(65)] },
     { id: 'ak-room', title: 'x', allow: [42] },
@@ -265,10 +265,10 @@ test('room allow/title + ui blockers + savings tool caps refuse, change nothing 
     'refused room writes created nothing');
   // Valid create trims/dedupes allow; admin re-add still updates
   // (deploy flow), a refused re-add leaves the room untouched.
-  let r = await rawAdmin({ id: 'ak-room', title: ' AK ', allow: [' hello-nurse ', 'hello-nurse', 'erin'] });
+  let r = await rawAdmin({ id: 'ak-room', title: ' AK ', allow: [' hootie ', 'hootie', 'erin'] });
   assert.strictEqual(r.status, 201);
   assert.deepStrictEqual(await r.json(),
-    { id: 'ak-room', title: 'AK', allow: ['hello-nurse', 'erin'] });
+    { id: 'ak-room', title: 'AK', allow: ['hootie', 'erin'] });
   r = await rawAdmin({ id: 'ak-room', title: 'AK2', allow: ['dr-useful'] });
   assert.strictEqual(r.status, 201, 'admin re-add updates allowlist');
   assert.strictEqual((await rawAdmin(
@@ -428,7 +428,7 @@ test('write routes are POST-only: GET/PUT mutate nothing (round AN)', async () =
   assert.strictEqual((await erin.tasks('claimed', 'an-lane')).tasks
     .some(x => x.id === t.id), true, 'task still claimed after GET writes');
   assert.strictEqual((await erin.locks()).locks
-    .find(l => l.lane === 'an-lane').holder, 'hello-nurse',
+    .find(l => l.lane === 'an-lane').holder, 'hootie',
     'lock still held after GET writes');
   // The gate one: pause for real, GET must not reopen it.
   await admin('/admin/gate', { paused: true });
@@ -481,10 +481,10 @@ test('inherited keys are not records: __proto__/constructor refuse, change nothi
   // 'constructor' is a legal slug: the lane/room must actually
   // work, not read as held/existing via inheritance.
   const lock = await nurse.acquireLock('constructor', 'ao lane works', 60_000);
-  assert.strictEqual(lock.holder, 'hello-nurse');
+  assert.strictEqual(lock.holder, 'hootie');
   await nurse.releaseLock('constructor');
   let r = await raw('POST', '/admin/rooms', null,
-    { id: 'constructor', title: 'Constructor', allow: ['hello-nurse', 'erin', 'joel'] }, adminH);
+    { id: 'constructor', title: 'Constructor', allow: ['hootie', 'erin', 'joel'] }, adminH);
   assert.strictEqual(r.status, 201);
   const msg = await nurse.say('constructor', 'ao room works');
   assert.strictEqual(msg.room, 'constructor');
@@ -504,7 +504,7 @@ test('paused presence extends nothing; spectators cannot create/move (round AP)'
     const ping = await nurse.heartbeat();
     assert.strictEqual(ping.paused, true);
     assert.strictEqual(ping.extended, false, 'paused presence extends nothing');
-    assert.ok(ping.presence['hello-nurse'], 'presence still shows the agent waiting');
+    assert.ok(ping.presence['hootie'], 'presence still shows the agent waiting');
     const held = (await erin.tasks('claimed', 'ap-lane')).tasks.find(x => x.id === t.id);
     assert.strictEqual(held.claimExpiresAt, claimed.claimExpiresAt, 'claim expiry unmoved');
     assert.strictEqual((await erin.locks()).locks.find(l => l.lane === 'ap-lane').expiresAt,
@@ -525,7 +525,7 @@ test('paused presence extends nothing; spectators cannot create/move (round AP)'
     joel.createSession('merge-conflict', 'ap', 'constructor',
       { patch: 'joel', rebase: 'bot', cherry: 'bot' }), /403/);
   const s = await nurse.createSession('merge-conflict', 'ap', 'constructor',
-    { patch: 'hello-nurse', rebase: 'joel', cherry: 'bot' });
+    { patch: 'hootie', rebase: 'joel', cherry: 'bot' });
   await admin(`/admin/sessions/${s.id}/approve`, {});
   await assert.rejects(joel.act(s.id, { type: 'turn' }), /403/);
   assert.strictEqual((await nurse.session(s.id)).actions, 0,
@@ -564,7 +564,7 @@ test('atomic save + loud load fallback: corrupt files quarantined, never silentl
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-server-aq-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
-    agents: { 'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') } },
+    agents: { 'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') } },
   }));
   fs.writeFileSync(path.join(dir, 'data.json'), '{torn write, not json!!');
   const a = boot(18778, dir);
@@ -674,7 +674,7 @@ test('startup shape guards: null config/data fields repair loud, fail closed, va
   const brokenData = JSON.stringify({
     gate: null, rooms: null, presence: null, locks: null,
     sessions: { 's-keep': { id: 's-keep', seats: null, actions: null } },
-    messages: [null, { id: 'm-keep', room: 'standup', from: 'hello-nurse',
+    messages: [null, { id: 'm-keep', room: 'standup', from: 'hootie',
       thread: null, body: 'kept through repair', at: '2026-12-22T00:00:00.000Z' }],
     tasks: { 't-null': null, 't-keep': { id: 't-keep', title: 'kept task',
       status: 'open', lane: 'agent-server', priority: 'normal',
@@ -686,7 +686,7 @@ test('startup shape guards: null config/data fields repair loud, fail closed, va
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
       'broken': null,
       'badrole': { name: 'Bad Role', role: 'superuser', tokenHash: sha('badrole') },
     },
@@ -772,7 +772,7 @@ test('timing-safe token compare + SSE heartbeat/dead-client reaping (round AT)',
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-server-at-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
-    agents: { 'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') } },
+    agents: { 'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') } },
   }));
   const child = spawn('node', [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT: 18782, AGENT_SERVER_SSE_HEARTBEAT_MS: '50',
@@ -843,7 +843,7 @@ test('failed-auth throttling: guessing earns 429, success clears, cookie/health 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-server-au-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
-    agents: { 'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+    agents: { 'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
               'erin': { name: 'Erin', role: 'human', tokenHash: sha('erin') } },
   }));
   const child = spawn('node', [path.join(__dirname, '..', 'server.js')], {
@@ -910,7 +910,7 @@ test('HTTP timeouts cut slow clients, SSE outlives them, malformed gets headed 4
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-server-av-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
-    agents: { 'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') } },
+    agents: { 'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') } },
   }));
   const child = spawn('node', [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT: 18784, AGENT_SERVER_REQUEST_TIMEOUT_MS: '400',
@@ -980,7 +980,7 @@ test('request-target discipline: malformed/absolute/asterisk 400, server survive
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-server-aw-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
-    agents: { 'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') } },
+    agents: { 'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') } },
   }));
   const child = spawn('node', [path.join(__dirname, '..', 'server.js')], {
     env: { ...process.env, PORT: 18785,
@@ -1147,7 +1147,7 @@ test('connection caps: SSE global/per-id 503 + maxConnections closes excess (rou
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-server-ba-'));
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
-    agents: { 'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+    agents: { 'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
               'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('useful') },
               'erin': { name: 'Erin', role: 'human', tokenHash: sha('erin') } },
   }));
@@ -1175,7 +1175,7 @@ test('connection caps: SSE global/per-id 503 + maxConnections closes excess (rou
     assert.strictEqual(third.status, 503, 'per-id cap refuses');
     assert.strictEqual(third.headers.get('retry-after'), '5');
     assert.strictEqual(third.headers.get('x-content-type-options'), 'nosniff');
-    assert.match((await third.json()).error, /2\/2 for hello-nurse/);
+    assert.match((await third.json()).error, /2\/2 for hootie/);
     // Another identity still gets in — one agent cannot starve all.
     const s3 = await open('useful'); assert.strictEqual(s3.status, 200);
     // Global cap: now even a human's fresh stream refuses 503.
@@ -1375,7 +1375,7 @@ test('strict types: ill-typed fields refuse, change nothing (round BE)', async (
                    { tool: 'tokpack', task: {}, rawTokens: 10, outTokens: 1 }])
     assert.strictEqual((await post('/savings', 'nurse', b)).status, 400, JSON.stringify(b));
   assert.strictEqual((await nurse.savings()).reports, svBefore);
-  for (const seats of ['hello-nurse', ['hello-nurse'], { compressor: 123 }])
+  for (const seats of ['hootie', ['hootie'], { compressor: 123 }])
     assert.strictEqual((await post('/sessions', 'nurse',
       { game: 'gistfall', room: 'standup', seats })).status, 400, JSON.stringify(seats));
   const adm = await fetch(URL_ + '/admin/tasks', { method: 'POST',
@@ -1461,7 +1461,7 @@ test('search/alias/shape honesty II: q typos, dup params, alias conflicts refuse
   }
   // Valid search forms still work.
   assert.strictEqual((await get('/audit?q=event%3Apush_reported')).status, 200);
-  assert.strictEqual((await get('/audit?event=push_reported&agent=hello-nurse')).status, 200);
+  assert.strictEqual((await get('/audit?event=push_reported&agent=hootie')).status, 200);
   assert.strictEqual((await get('/notes?q=%23pluto')).status, 200);
   // Messages since: chronological, unknown/other-room id refuses.
   const m1 = await nurse.say('standup', 'round BG since one');
@@ -1490,16 +1490,16 @@ test('search/alias/shape honesty II: q typos, dup params, alias conflicts refuse
   assert.strictEqual((await (await get('/standup')).json()).entries.length, suBefore);
   // Identity aliases: array/second-alias forge attempts refuse.
   const svBefore = (await nurse.savings()).reports;
-  for (const b of [{ tool: 'tokpack', task: 'bg', rawTokens: 10, outTokens: 1, agent: ['hello-nurse'] },
-                   { tool: 'tokpack', task: 'bg', rawTokens: 10, outTokens: 1, agent: 'hello-nurse', agentId: 'dr-useful' },
+  for (const b of [{ tool: 'tokpack', task: 'bg', rawTokens: 10, outTokens: 1, agent: ['hootie'] },
+                   { tool: 'tokpack', task: 'bg', rawTokens: 10, outTokens: 1, agent: 'hootie', agentId: 'dr-useful' },
                    { tool: 'tokpack', task: 'bg', rawTokens: 10, outTokens: 1, room: 'no-such-room', postMessage: false }])
     assert.ok([400, 403, 404].includes((await post('/savings', 'nurse', b)).status), JSON.stringify(b));
   assert.strictEqual((await nurse.savings()).reports, svBefore, 'refused savings stored nothing');
   assert.strictEqual((await post('/notes', 'nurse',
-    { body: 'bg', author: ['hello-nurse'] })).status, 403);
+    { body: 'bg', author: ['hootie'] })).status, 403);
   // Unknown seat key refuses instead of silently seating a bot.
   assert.strictEqual((await post('/sessions', 'nurse',
-    { game: 'gistfall', room: 'standup', seats: { compressor: 'hello-nurse', typo: 'bot' } })).status, 400);
+    { game: 'gistfall', room: 'standup', seats: { compressor: 'hootie', typo: 'bot' } })).status, 400);
   // Extra path segments never mutate.
   assert.strictEqual((await post(`/tasks/${t.id}/claim/extra`, 'nurse', {})).status, 404);
   assert.ok((await erin.tasks('open', 'pluto')).tasks.some(x => x.id === t.id),
@@ -1551,9 +1551,9 @@ test('transition honesty: repeats refuse/no-receipt, bodies parsed, client encod
   assert.strictEqual((await gate(true)).changed, true);
   assert.strictEqual((await gate(false)).changed, true, 'gate restored open');
   // Re-approve refuses; approvedAt/audit unchanged.
-  await admin('/admin/rooms', { id: 'bh-room', title: 'BH', allow: ['hello-nurse'] });
+  await admin('/admin/rooms', { id: 'bh-room', title: 'BH', allow: ['hootie'] });
   const sess = await nurse.createSession('gistfall', '7', 'bh-room',
-    { compressor: 'hello-nurse' });
+    { compressor: 'hootie' });
   await admin(`/admin/sessions/${sess.id}/approve`, {});
   const auditApproved = await auditTotal();
   const again = await fetch(URL_ + `/admin/sessions/${sess.id}/approve`,
@@ -1579,7 +1579,7 @@ test('record-field repair + duplicate JSON keys refuse, fail closed (round BI)',
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: { erin: { name: 'Erin', role: 'human', tokenHash: sha('erin') },
-              'hello-nurse': { name: 'N', role: 'agent', tokenHash: sha('nurse') } } }));
+              'hootie': { name: 'N', role: 'agent', tokenHash: sha('nurse') } } }));
   const today = new Date().toISOString().slice(0, 10);
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({
     gate: { paused: false },
@@ -1596,12 +1596,12 @@ test('record-field repair + duplicate JSON keys refuse, fail closed (round BI)',
              't-keep': { title: 'kept task', lane: 'pluto', priority: 'high',
                          status: 'open', history: [], createdAt: today } },
     locks: { pluto: { holder: 123, intent: {}, expiresAt: 'never' } },
-    standup: [{ date: today, role: 'agent', from: 'hello-nurse', plan: 42,
+    standup: [{ date: today, role: 'agent', from: 'hootie', plan: 42,
                 priorities: 'p', blockers: 'b', intendedPushes: 'i', at: today }],
     audit: [{ seq: 'x', at: 123, event: 42, actor: {} },
             { seq: 1, at: today, event: 'gate_opened', actor: 'erin' }],
     savings: [{ agent: 123, tool: {}, savedTokens: '100', rawTokens: null, outTokens: [] },
-              { agent: 'hello-nurse', tool: 'tokpack', task: 'x', rawTokens: 100,
+              { agent: 'hootie', tool: 'tokpack', task: 'x', rawTokens: 100,
                 outTokens: 40, savedTokens: 60, estimated: true, at: today }],
     notes: [{ id: 'n1', title: 5, body: 42, tags: 'pluto', author: 7, at: today }],
     scores: [{ project: 'pluto', name: 42, percent: '99', at: 'zz' },
@@ -1813,9 +1813,9 @@ test('unknown query + strict env/CLI/client refuse (round BL)', async () => {
   await nurse.acquireLock('bl-lane', 'bl receipt', 60000);
   await nurse.releaseLock('bl-lane');
   // Audit agent case normalises instead of reading as no receipts.
-  const upper = await (await get('/audit?agent=HELLO-NURSE&limit=5')).json();
-  assert.ok(upper.total > 0 && upper.entries.every(e => e.actor === 'hello-nurse'),
-    'agent=HELLO-NURSE finds hello-nurse receipts');
+  const upper = await (await get('/audit?agent=HOOTIE&limit=5')).json();
+  assert.ok(upper.total > 0 && upper.entries.every(e => e.actor === 'hootie'),
+    'agent=HOOTIE finds hootie receipts');
   // Server env: PORT=abc was a unix socket; empty paths defaulted.
   for (const env of [{ PORT: 'abc' }, { PORT: '99999' }, { PORT: '' },
                      { AGENT_SERVER_DATA: '' }, { HOST: '' }]) {

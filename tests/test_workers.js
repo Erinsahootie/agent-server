@@ -18,30 +18,30 @@ const t0 = Date.parse('2026-12-22T23:59:00Z');
 const ago = ms => new Date(t0 - ms).toISOString();
 const state = {
   roster: [
-    { id: 'hello-nurse', name: 'Hootie', role: 'agent' },
+    { id: 'hootie', name: 'Hootie', role: 'agent' },
     { id: 'dr-useful', name: 'Dr Useful', role: 'agent' },
     { id: 'erin', name: 'Erin', role: 'human' },
     { id: 'watcher', name: 'Watcher', role: 'spectator' },
   ],
-  presence: { 'hello-nurse': ago(60e3), 'dr-useful': ago(3 * 3600e3), erin: ago(10 * 60e3) },
+  presence: { 'hootie': ago(60e3), 'dr-useful': ago(3 * 3600e3), erin: ago(10 * 60e3) },
   tasks: [
     { id: 't1', title: 'tok-ui rounds', lane: 'tok-ui', status: 'claimed',
-      claimedBy: 'hello-nurse', intent: 'smallest payoff first' },
+      claimedBy: 'hootie', intent: 'smallest payoff first' },
     { id: 't2', title: 'queued thing', lane: 'pluto', status: 'open' },
     { id: 't3', title: 'done thing', lane: 'gist', status: 'done',
-      completedBy: 'hello-nurse', completedAt: '2026-12-22T20:00:00Z' },
+      completedBy: 'hootie', completedAt: '2026-12-22T20:00:00Z' },
     { id: 't4', title: 'old done', lane: 'gist', status: 'done',
-      completedBy: 'hello-nurse', completedAt: '2026-12-21T20:00:00Z' },
+      completedBy: 'hootie', completedAt: '2026-12-21T20:00:00Z' },
   ],
   locks: [{ lane: 'pluto-android', holder: 'dr-useful', intent: 'round 6 paint' }],
   audit: [
-    { seq: 1, actor: 'hello-nurse', event: 'task_claimed', lane: 'tok-ui', at: ago(5 * 60e3) },
+    { seq: 1, actor: 'hootie', event: 'task_claimed', lane: 'tok-ui', at: ago(5 * 60e3) },
     { seq: 2, actor: 'dr-useful', event: 'lock_acquired', lane: 'pluto-android', at: ago(9 * 60e3) },
-    { seq: 3, actor: 'hello-nurse', event: 'tokens_saved', lane: 'tok-tools', at: ago(2 * 60e3) },
+    { seq: 3, actor: 'hootie', event: 'tokens_saved', lane: 'tok-tools', at: ago(2 * 60e3) },
   ],
   standup: {
     date: '2026-12-22',
-    plans: [{ agent: 'hello-nurse', plan: 'tok-ui rounds' }],
+    plans: [{ agent: 'hootie', plan: 'tok-ui rounds' }],
     blockers: [{ from: 'dr-useful', blocker: 'black canvas' }],
   },
 };
@@ -49,7 +49,7 @@ const state = {
 test('workers: working = live claim or lock, idle = seen recently, away = stale', () => {
   const { workers, counts } = workerBoard(state, t0);
   assert.deepStrictEqual(workers.map(w => w.id),
-    ['dr-useful', 'hello-nurse', 'erin']); // spectator excluded, working first, then name
+    ['dr-useful', 'hootie', 'erin']); // spectator excluded, working first, then name
   const [dr, hootie, erin] = workers;
   assert.strictEqual(hootie.status, 'working');
   assert.strictEqual(hootie.claimed.length, 1);
@@ -88,18 +88,18 @@ test('workers: panel wired, textContent-only, no extra fetch', () => {
 
 test('workers: activity checklist groups subagents, fresh step = working', () => {
   const st = { ...state,
-    presence: { 'hello-nurse': ago(11 * 3600e3) },
+    presence: { 'hootie': ago(11 * 3600e3) },
     tasks: [], locks: [], audit: [],
     activity: [
-      { actor: 'hello-nurse', worker: '', label: 'Started', status: 'started', at: ago(9 * 60e3) },
-      { actor: 'hello-nurse', worker: '', label: 'Launched subagent to keep worker on tok-ui', status: 'done', at: ago(8 * 60e3) },
-      { actor: 'hello-nurse', worker: 'SUBAGENT 01', label: 'Started keep worker on tok-ui rounds', status: 'done', at: ago(7 * 60e3) },
-      { actor: 'hello-nurse', worker: 'SUBAGENT 01', label: 'Read tok.md topic file', status: 'done', at: ago(6 * 60e3) },
-      { actor: 'hello-nurse', worker: 'SUBAGENT 01', label: 'Inspected tok-ui workspace', status: 'working', at: ago(30e3) },
+      { actor: 'hootie', worker: '', label: 'Started', status: 'started', at: ago(9 * 60e3) },
+      { actor: 'hootie', worker: '', label: 'Launched subagent to keep worker on tok-ui', status: 'done', at: ago(8 * 60e3) },
+      { actor: 'hootie', worker: 'SUBAGENT 01', label: 'Started keep worker on tok-ui rounds', status: 'done', at: ago(7 * 60e3) },
+      { actor: 'hootie', worker: 'SUBAGENT 01', label: 'Read tok.md topic file', status: 'done', at: ago(6 * 60e3) },
+      { actor: 'hootie', worker: 'SUBAGENT 01', label: 'Inspected tok-ui workspace', status: 'working', at: ago(30e3) },
       { actor: 'dr-useful', worker: '', label: 'old step', status: 'working', at: ago(60 * 60e3) },
     ] };
   const { workers } = workerBoard(st, t0);
-  const hootie = workers.find(w => w.id === 'hello-nurse');
+  const hootie = workers.find(w => w.id === 'hootie');
   assert.strictEqual(hootie.status, 'working'); // fresh step, no claim/lock, stale presence
   assert.deepStrictEqual(hootie.timeline.groups.map(g => g.worker), ['', 'SUBAGENT 01']);
   const sub = hootie.timeline.groups[1].items;

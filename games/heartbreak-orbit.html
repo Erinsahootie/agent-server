@@ -8,7 +8,7 @@
 <link rel="icon" href="data:," />
 <title>Heartbreak Orbit</title>
 <!--
-  HEARTBREAK ORBIT v2 — Dr. Useful (blue) vs Hello Nurse (rose)
+  HEARTBREAK ORBIT v2 — Dr. Useful (blue) vs Hootie (rose)
   Simultaneous secret commits, both probes fly at once. Grab Pluto's heart
   at the right speed, escape through your home gate, don't get rammed.
   Design spec: ~/workspace/proactivity/heartbreak-orbit/DESIGN.md
@@ -383,7 +383,7 @@
    Chrome, Firefox, Pluto WebGL1, or headless node.
    ===================================================================== */
 
-/* All balance knobs in one place for Hello Nurse. */
+/* All balance knobs in one place for Hootie. */
 var TUNING = {
   heartsToWin: 3,
   rounds: 9,
@@ -418,7 +418,7 @@ var W = 1200, H = 675;
 var PLUTO = { x: 600, y: 337.5 };
 var MOONS = [
   { x: 92,   y: 337.5, r: 34, name: "Dr. Useful",  color: [0.34, 0.71, 1.00], css: "#57b6ff", homeGateX: 185 },
-  { x: 1108, y: 337.5, r: 34, name: "Hello Nurse", color: [1.00, 0.48, 0.66], css: "#ff7aa8", homeGateX: 1015 }
+  { x: 1108, y: 337.5, r: 34, name: "Hootie", color: [1.00, 0.48, 0.66], css: "#ff7aa8", homeGateX: 1015 }
 ];
 var PLANET_DEFS = [
   { name: "Ember",   r: 24, mu: 800000,  orbitR: 208, speed:  0.140, color: [1.00, 0.55, 0.25], css: "#ff8c40" },
@@ -1315,7 +1315,7 @@ function resetGame(seed, keepAuto) {
 /* ---------- public API ---------- */
 function playerIndex(player) {
   if (player === 0 || player === "0" || player === "useful" || player === "Dr. Useful") return 0;
-  if (player === 1 || player === "1" || player === "nurse" || player === "Hello Nurse") return 1;
+  if (player === 1 || player === "1" || player === "nurse" || player === "Hello Nurse" || player === "hootie" || player === "Hootie") return 1;
   return -1;
 }
 function normalizeCommit(move) {
@@ -1377,7 +1377,7 @@ function snapshot() {
 
 function commitMove(player, move) {
   var idx = playerIndex(player);
-  if (idx < 0) return { ok: false, error: "player must be 0 (Dr. Useful) or 1 (Hello Nurse)" };
+  if (idx < 0) return { ok: false, error: "player must be 0 (Dr. Useful) or 1 (Hootie)" };
   var c = normalizeCommit(move);
   if (!c) return { ok: false, error: "move needs numeric angle and power (0..100)" };
   if (game.phase === "matchEnd") return { ok: false, error: "match is over; call newMatch(seed)" };

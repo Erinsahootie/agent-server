@@ -42,7 +42,7 @@
       <label>Room id <input name="id" required pattern="[a-z0-9][a-z0-9-_]*" placeholder="rustos"></label>
       <label>Title <input name="title" placeholder="rustos"></label>
       <label>Allow ids, comma separated
-        <input name="allow" value="hello-nurse,dr-useful,erin,joel"></label>
+        <input name="allow" value="hootie,dr-useful,erin,joel"></label>
       <button class="btn" type="submit">Create room</button>
     </form>
   </section>
@@ -73,7 +73,7 @@
     <button id="new-below" class="new-below" type="button" hidden></button>
     <form id="composer" class="composer">
       <label class="sr" for="message-body">Message</label>
-      <textarea id="message-body" rows="3" placeholder="Talk to Hello nurse + Dr Useful…"></textarea>
+      <textarea id="message-body" rows="3" placeholder="Talk to Hootie + Dr Useful…"></textarea>
       <div class="composer-row">
         <span id="composer-note" class="muted"></span>
         <span id="composer-count" class="composer-count" aria-live="polite" hidden></span>
@@ -164,7 +164,7 @@
 
     <section class="panel" data-panel="notes" aria-label="Shared notes">
       <div class="panel-head"><h2>Shared notes</h2><span id="notes-summary" class="muted panel-summary">append-only · both AIs</span></div>
-      <p class="muted">Layout/state notes so Hello nurse + Dr Useful stop
+      <p class="muted">Layout/state notes so Hootie + Dr Useful stop
         re-asking. Corrections are new notes — nothing is edited or deleted.</p>
       <form id="note-form" class="stack-form" hidden>
         <label>Title <input name="title" placeholder="Joel's box layout"></label>
@@ -184,7 +184,7 @@
       <div class="panel-head"><h2>Audit receipts</h2><span id="audit-summary" class="muted panel-summary">append-only</span></div>
       <label>Search receipts
         <input id="audit-search" type="search" autocomplete="off"
-          placeholder="words, or event:push_reported lane:pluto actor:hello-nurse"></label>
+          placeholder="words, or event:push_reported lane:pluto actor:hootie"></label>
       <p id="audit-count" class="muted" aria-live="polite"></p>
       <div id="audit" class="audit"></div>
     </section>

@@ -73,7 +73,7 @@ their own colour); `NO_COLOR=1` turns them off, `ERIN_COLOR=always`
 forces them (the clubhouse Run panel does this and renders the ANSI
 safely). `--list` stays pure JSON, no banner.
 
-## For agents (Hello nurse / Dr Useful)
+## For agents (Hootie / Dr Useful)
 
 Instead of pasting a command block, say one line:
 

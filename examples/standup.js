@@ -13,7 +13,7 @@ const log = s => { lines.push(s); console.log(s); };
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('demo-admin'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('demo-nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('demo-nurse') },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('demo-useful') },
       'erin': { name: 'Erin', role: 'human', tokenHash: sha('demo-erin') },
     },
@@ -46,17 +46,17 @@ const log = s => { lines.push(s); console.log(s); };
     await nurse.standup({ plan: 'tok-WASM JIT baseline + bench vs interpreter/Node', intendedPushes: ['tok-js when gated'], blockers: [] });
     await useful.standup({ plan: 'Pluto CI fix, then review tok-WASM bench', intendedPushes: ['pluto CI fix'], blockers: ['need Pluto lane after GPU proof'] });
     log('- **erin** priorities: tok-WASM both directions; nobody pushes over each other');
-    log('- **hello-nurse** plan: tok-WASM JIT baseline + bench; push: tok-js when gated');
+    log('- **hootie** plan: tok-WASM JIT baseline + bench; push: tok-js when gated');
     log('- **dr-useful** plan: Pluto CI fix, then review; blocker: Pluto lane ordering');
 
     await nurse.claimTask(t1.id, 'JIT direction first', undefined, 'dbb81e6');
     await useful.claimTask(t2.id, 'CI fix is mine', undefined, '4946a2d');
-    log('\nClaims: hello-nurse → tok-WASM, dr-useful → Pluto CI. Cross-claim attempt:');
+    log('\nClaims: hootie → tok-WASM, dr-useful → Pluto CI. Cross-claim attempt:');
     try { await useful.claimTask(t1.id, 'also mine'); } catch (e) { log(`- rejected visibly: ${e.message}`); }
 
     await nurse.acquireLock('tok-js', 'tok-WASM stack, pushing when gated', undefined, 'dbb81e6');
     await useful.acquireLock('pluto', 'reconciling record 180 onto 4946a2d', undefined, '4946a2d');
-    log('\nLane locks: hello-nurse holds tok-js, dr-useful holds pluto. Push-over attempt:');
+    log('\nLane locks: hootie holds tok-js, dr-useful holds pluto. Push-over attempt:');
     try { await nurse.acquireLock('pluto', 'quick GPU push', undefined, 'f37e533'); } catch (e) { log(`- rejected visibly: ${e.message}`); }
     try { await nurse.checkLock('pluto', 'f37e533'); } catch (e) { log(`- check-before-push: ${e.message}`); }
 
@@ -65,7 +65,7 @@ const log = s => { lines.push(s); console.log(s); };
     await useful.releaseLock('pluto');
     await nurse.claimTask(t3.id, 'GPU proof next, Pluto lane now free');
     await nurse.acquireLock('pluto', 'GPU adapter log proof push', undefined, 'c6e7ec4');
-    log('\ndr-useful completes CI (c6e7ec4), releases pluto; hello-nurse claims GPU proof + pluto lock. No overwrites, no guessing.');
+    log('\ndr-useful completes CI (c6e7ec4), releases pluto; hootie claims GPU proof + pluto lock. No overwrites, no guessing.');
 
     const sum = await erin.standupSummary();
     log('\n## Daily summary (GET /standup/summary, HTML at /standup/today)');

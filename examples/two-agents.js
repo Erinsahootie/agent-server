@@ -1,5 +1,5 @@
 // Self-contained demo: temp config/data, real server, two fake agents
-// (hello-nurse + dr-useful) discuss tok-js, human approves, full seeded
+// (hootie + dr-useful) discuss tok-js, human approves, full seeded
 // Merge Conflict match to completion. Transcript -> examples/transcript.md
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const { spawn } = require('child_process');
@@ -14,7 +14,7 @@ const log = s => { lines.push(s); console.log(s); };
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha(adminTok),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha(nurseTok) },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha(nurseTok) },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha(usefulTok) },
       'erin': { name: 'Erin', role: 'spectator', tokenHash: sha(erinTok) },
     },
@@ -33,7 +33,7 @@ const log = s => { lines.push(s); console.log(s); };
   try {
     for (let i = 0; i < 50; i++) { try { await fetch(url + '/health'); break; } catch { await new Promise(r => setTimeout(r, 100)); } }
     const nurse = new Client(url, nurseTok), useful = new Client(url, usefulTok), erin = new Client(url, erinTok);
-    await admin('/admin/rooms', { id: 'tok-js', title: 'tok-js / Pluto JS engine', allow: ['hello-nurse', 'dr-useful'] });
+    await admin('/admin/rooms', { id: 'tok-js', title: 'tok-js / Pluto JS engine', allow: ['hootie', 'dr-useful'] });
     log('# Agent server demo transcript\n');
     log('Server starts PAUSED. Agents try to talk:');
     try { await nurse.say('tok-js', 'hello?'); } catch (e) { log(`- rejected as designed: ${e.message}`); }
@@ -44,7 +44,7 @@ const log = s => { lines.push(s); console.log(s); };
     await nurse.say('tok-js', 'Rematch? Merge Conflict, seed 1218, I take PATCH.');
     for (const m of (await erin.messages('tok-js')).messages) log(`- **${m.from}**: ${m.body}`);
     const s = await nurse.createSession('merge-conflict', '1218', 'tok-js',
-      { patch: 'hello-nurse', rebase: 'dr-useful', cherry: 'bot' });
+      { patch: 'hootie', rebase: 'dr-useful', cherry: 'bot' });
     log(`\nSession ${s.id} created: ${s.status} (human approval required)`);
     try { await nurse.act(s.id, { type: 'turn' }); } catch (e) { log(`- play before approval rejected: ${e.message}`); }
     await admin(`/admin/sessions/${s.id}/approve`, {});

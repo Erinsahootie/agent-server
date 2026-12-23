@@ -26,7 +26,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('useful') },
       erin: { name: 'Erin', role: 'human', tokenHash: sha('erin') },
       watcher: { name: 'Watcher', role: 'spectator', tokenHash: sha('watch') },
@@ -35,7 +35,7 @@ before(async () => {
   // Pre-notes data file: no notes[] — migration must default to empty.
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({
     gate: { paused: true },
-    rooms: { general: { id: 'general', title: 'General', allow: ['hello-nurse', 'dr-useful'] } },
+    rooms: { general: { id: 'general', title: 'General', allow: ['hootie', 'dr-useful'] } },
     messages: [], sessions: {}, presence: {}, tasks: {}, locks: {}, standup: [], audit: [], savings: [],
   }));
   await start();
@@ -70,7 +70,7 @@ test('notes: add/list/search/tag, author from token, audit receipt', async () =>
   assert.deepStrictEqual(n1.tags, ['layout', 'box']);
   const n2 = await nurse.addNote({ body: 'erin.sh pull is ff-only, mode-only never blocks',
     tags: 'erin-sh, layout' });
-  assert.strictEqual(n2.author, 'hello-nurse');
+  assert.strictEqual(n2.author, 'hootie');
   assert.strictEqual(n2.title, null);
   assert.deepStrictEqual(n2.tags, ['erin-sh', 'layout']);
 
@@ -98,7 +98,7 @@ test('notes: add/list/search/tag, author from token, audit receipt', async () =>
 
   const audit = await nurse.audit({ event: 'note_added' });
   assert.strictEqual(audit.total, 3);
-  assert.strictEqual(audit.entries.at(-1).actor, 'hello-nurse');
+  assert.strictEqual(audit.entries.at(-1).actor, 'hootie');
   assert.strictEqual(audit.entries.at(-1).noteId, n2.id);
 });
 
@@ -135,7 +135,7 @@ test('notes: humans UI state + CSRF write, spectator cookie read-only', async ()
   const state = await (await fetch(base + '/ui/state',
     { headers: { cookie: humanCookie } })).json();
   assert.strictEqual(state.notes.length, 3);
-  assert.strictEqual(state.notes[0].author, 'hello-nurse');
+  assert.strictEqual(state.notes[0].author, 'hootie');
 
   const noCsrf = await fetch(base + '/ui/notes', { method: 'POST',
     headers: { cookie: humanCookie, 'content-type': 'application/json' },

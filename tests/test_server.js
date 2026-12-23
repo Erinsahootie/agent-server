@@ -13,7 +13,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('useful') },
       'outsider': { name: 'Outsider', role: 'agent', tokenHash: sha('out') },
     },
@@ -29,7 +29,7 @@ before(async () => {
     assert.ok(r.ok, `${route} ${r.status}`);
     return r.json();
   };
-  await admin('/admin/rooms', { id: 'tok-js', title: 'tok-js', allow: ['hello-nurse', 'dr-useful'] });
+  await admin('/admin/rooms', { id: 'tok-js', title: 'tok-js', allow: ['hootie', 'dr-useful'] });
 });
 after(() => srv.kill());
 
@@ -53,7 +53,7 @@ async function approvedSession(game, seed, seats) {
   return s.id;
 }
 test('illegal action + out-of-turn rejected, state unchanged', async () => {
-  const id = await approvedSession('merge-conflict', '1218', { patch: 'hello-nurse', rebase: 'dr-useful', cherry: 'bot' });
+  const id = await approvedSession('merge-conflict', '1218', { patch: 'hootie', rebase: 'dr-useful', cherry: 'bot' });
   await assert.rejects(nurse.act(id, { type: 'ship-it-now' }), /400/);
   await assert.rejects(useful.act(id, { type: 'turn' }), /409/); // patch starts seed 1218? turn order checked server-side either way
   const s = await nurse.session(id);
@@ -61,7 +61,7 @@ test('illegal action + out-of-turn rejected, state unchanged', async () => {
 });
 test('full match + replay determinism (same seed+actions = same result)', async () => {
   async function play() {
-    const id = await approvedSession('merge-conflict', '1218', { patch: 'hello-nurse', rebase: 'dr-useful', cherry: 'bot' });
+    const id = await approvedSession('merge-conflict', '1218', { patch: 'hootie', rebase: 'dr-useful', cherry: 'bot' });
     const bySeat = { patch: nurse, rebase: useful };
     let snap = (await nurse.session(id)).snapshot, guard = 0;
     while (!snap.over && guard++ < 200) snap = (await bySeat[snap.nextSeat].act(id, { type: 'turn' })).snapshot;
@@ -75,19 +75,19 @@ test('full match + replay determinism (same seed+actions = same result)', async 
   assert.deepStrictEqual(replay.result.standings, a.snap.standings);
 });
 test('gistfall adapter: real action JSON, illegal node rejected', async () => {
-  const id = await approvedSession('gistfall', 7, { compressor: 'hello-nurse', diplomat: 'dr-useful', auditor: 'bot' });
+  const id = await approvedSession('gistfall', 7, { compressor: 'hootie', diplomat: 'dr-useful', auditor: 'bot' });
   await assert.rejects(nurse.act(id, { type: 'read', node: 99 }), /400/);
   const r = await nurse.act(id, { type: 'read', node: 0 });
   assert.ok(r.snapshot.standings.length === 3);
 });
 test('gistconflict adapter loads', async () => {
-  const id = await approvedSession('gistconflict', '1218', { dash: 'hello-nurse', audit: 'dr-useful', velvet: 'bot' });
+  const id = await approvedSession('gistconflict', '1218', { dash: 'hootie', audit: 'dr-useful', velvet: 'bot' });
   const s = await nurse.session(id);
   assert.strictEqual(s.snapshot.standings.length, 3);
 });
 
 test('game-action say takes the message cap, refused say consumes no turn (round AJ)', async () => {
-  const id = await approvedSession('merge-conflict', '1218', { patch: 'hello-nurse', rebase: 'dr-useful', cherry: 'bot' });
+  const id = await approvedSession('merge-conflict', '1218', { patch: 'hootie', rebase: 'dr-useful', cherry: 'bot' });
   await assert.rejects(nurse.act(id, { type: 'turn', say: 'x'.repeat(10001) }), /say too long.*refused locally/);
   const r = await fetch(`${URL_}/sessions/${id}/actions`, { method: 'POST',
     headers: { 'content-type': 'application/json', authorization: 'Bearer nurse' },
@@ -107,7 +107,7 @@ test('action shape: unknown/ill-typed fields refuse, no poison, no turn spent (r
   // Turn games: a deeply nested extra field used to be stored
   // verbatim, poisoning save/replay stringify durably (AY class).
   const id = await approvedSession('merge-conflict', '1218',
-    { patch: 'hello-nurse', rebase: 'dr-useful', cherry: 'bot' });
+    { patch: 'hootie', rebase: 'dr-useful', cherry: 'bot' });
   const deep = '{"action":{"type":"turn","evil":' +
     '{"a":'.repeat(5000) + '1' + '}'.repeat(5000) + '}}';
   const r1 = await post(id, deep);
@@ -123,7 +123,7 @@ test('action shape: unknown/ill-typed fields refuse, no poison, no turn spent (r
   // Gistfall: ill-typed fields crashed the bridge after recording
   // (concepts:[{}], text:123), negative words minted tokens.
   const gid = await approvedSession('gistfall', 7,
-    { compressor: 'hello-nurse', diplomat: 'dr-useful', auditor: 'bot' });
+    { compressor: 'hootie', diplomat: 'dr-useful', auditor: 'bot' });
   for (const [action, why] of [
     [{ type: 'summarize', node: 0, concepts: [{}] }, /concepts/],
     [{ type: 'summarize', node: 0, concepts: [], words: -1000000 }, /words/],

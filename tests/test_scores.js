@@ -27,7 +27,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('useful') },
       erin: { name: 'Erin', role: 'human', tokenHash: sha('erin') },
       watcher: { name: 'Watcher', role: 'spectator', tokenHash: sha('watch') },
@@ -37,7 +37,7 @@ before(async () => {
   // baseline cards still show.
   fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({
     gate: { paused: true },
-    rooms: { general: { id: 'general', title: 'General', allow: ['hello-nurse', 'dr-useful'] } },
+    rooms: { general: { id: 'general', title: 'General', allow: ['hootie', 'dr-useful'] } },
     messages: [], sessions: {}, presence: {}, tasks: {}, locks: {}, standup: [], audit: [], savings: [], notes: [],
   }));
   await start();
@@ -91,7 +91,7 @@ test('scores: update latest-wins + delta, local/pushed split, audit, health/stan
     pushedHead: 'cf43f83', pushed: 'painting + sandbox fixes',
     local: 'SVG icon paint fix, unpushed', evidence: 'gates 469/0/2',
     proofsOwed: 'mozilla clean on box' });
-  assert.strictEqual(r.entry.author, 'hello-nurse');
+  assert.strictEqual(r.entry.author, 'hootie');
   assert.strictEqual(r.entry.name, 'Pluto'); // name from baseline
   let card = r.board.projects.find(p => p.project === 'pluto');
   assert.strictEqual(card.percent, 61);

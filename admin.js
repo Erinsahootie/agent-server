@@ -176,7 +176,7 @@ async function call(route, bodyObj) {
     // 64 chars like room-allow ids; refuse before touching the
     // config, never silently rewrite an identity to lowercase.
     if (!id || id.length > 64 || !/^[a-z0-9][a-z0-9-_]*$/.test(id)) {
-      console.error('agent id must be a lowercase slug (e.g. hello-nurse, 64 chars max)');
+      console.error('agent id must be a lowercase slug (e.g. hootie, 64 chars max)');
       process.exit(1);
     }
     if (role && !['agent', 'human', 'spectator'].includes(role)) {
@@ -198,7 +198,7 @@ async function call(route, bodyObj) {
     // enter, silently; trim entries, refuse empties/spaces locally.
     const allow = args[2].split(',').map(x => x.trim());
     if (!allow.length || allow.some(x => !x || /\s/.test(x) || x.length > 64))
-      usageError('allow list must be agent ids, comma-separated (e.g. hello-nurse,dr-useful)');
+      usageError('allow list must be agent ids, comma-separated (e.g. hootie,dr-useful)');
     await call('/admin/rooms', { id: args[0], title: args[1], allow });
   } else if (cmd === 'gate') {
     exactArgs(cmd, args, 1, 1, 'gate open|pause');

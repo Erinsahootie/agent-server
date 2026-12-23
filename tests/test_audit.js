@@ -30,7 +30,7 @@ before(async () => {
   fs.writeFileSync(path.join(dir, 'config.json'), JSON.stringify({
     adminTokenHash: sha('adm'),
     agents: {
-      'hello-nurse': { name: 'Hello nurse', role: 'agent', tokenHash: sha('nurse') },
+      'hootie': { name: 'Hootie', role: 'agent', tokenHash: sha('nurse') },
       'dr-useful': { name: 'Dr Useful', role: 'agent', tokenHash: sha('useful') },
       'erin': { name: 'Erin', role: 'human', tokenHash: sha('erin') },
       'joel': { name: 'Joel', role: 'spectator', tokenHash: sha('joel') },
@@ -101,7 +101,7 @@ test('audit log: claim/lock/push/revoke/expire receipts, filters, HTML, no agent
 
   // filters: lane / agent / event / since
   assert.ok((await erin.audit({ lane: 'pluto' })).entries.every(e => e.lane === 'pluto'));
-  assert.ok((await erin.audit({ agent: 'hello-nurse' })).entries.every(e => e.actor === 'hello-nurse'));
+  assert.ok((await erin.audit({ agent: 'hootie' })).entries.every(e => e.actor === 'hootie'));
   const pushes = await erin.pushes({ lane: 'pluto' });
   assert.ok(pushes.total >= 2 && pushes.pushes.every(e => e.event === 'push_reported' && e.sha));
   assert.strictEqual((await erin.audit({ since: '2999-01-01' })).total, 0);
@@ -129,7 +129,7 @@ test('heartbeat extends TTL visibly; audit survives restart, seq continues', asy
   assert.ok(Date.parse(l2.expiresAt) > Date.parse(l1.expiresAt) + 1500 &&
     l2.ttlRemainingMs > 0, 'heartbeat moved expiry well past the original');
   await sleep(Math.max(0, Date.parse(l1.expiresAt) - Date.now() + 600));
-  await assert.rejects(useful.acquireLock('tok-lang', 'mine', 60_000, '8890448'), /409.*hello-nurse.*head 38d900f/);
+  await assert.rejects(useful.acquireLock('tok-lang', 'mine', 60_000, '8890448'), /409.*hootie.*head 38d900f/);
   await nurse.releaseLock('tok-lang');
 
   const beforeRestart = await erin.audit({ limit: 1000 });

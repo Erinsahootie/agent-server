@@ -429,6 +429,78 @@ state.activity = state.activity || []; // worker checklist heartbeats, newest 50
 state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026-12-19)
 state.notes = state.notes || []; // shared notes pool (Dr Useful proposed, Erin approved 2026-12-19)
 state.scores = state.scores || []; // completion scoreboard updates (Erin 2026-12-20)
+
+// Identity rename (Erin 2026-12-23): hello-nurse -> hootie (name Hootie).
+// Idempotent startup migration: the SAME tokenHash/role move to the new
+// id, so Erin's stored credential keeps working untouched; history is
+// re-attributed, never deleted — every exact 'hello-nurse'/'Hello nurse'
+// string value or key in state (message/task/lock/audit/savings/activity
+// authors, room allowlists, presence) becomes hootie/Hootie. Message
+// bodies mentioning the old name in prose are left as written. If BOTH
+// ids exist in config the rename is ambiguous: warn and change nothing.
+let identityWarned = false;
+function saveConfig() {
+  const tmp = `${CONFIG_PATH}.tmp-${process.pid}`;
+  try {
+    const fd = fs.openSync(tmp, 'w');
+    try { fs.writeFileSync(fd, JSON.stringify(config, null, 2)); fs.fsyncSync(fd); }
+    finally { fs.closeSync(fd); }
+    try { fs.chmodSync(tmp, fs.statSync(CONFIG_PATH).mode); } catch { /* first save */ }
+    fs.renameSync(tmp, CONFIG_PATH);
+    return true;
+  } catch (e) {
+    try { fs.unlinkSync(tmp); } catch { /* already gone */ }
+    console.error(`agent-server: WARNING cannot save ${CONFIG_PATH} (${e.message}) — identity rename is in memory only`);
+    return false;
+  }
+}
+function migrateIdentityConfig() { // -> true when config now says hootie only
+  const old = config.agents['hello-nurse'], cur = config.agents.hootie;
+  if (old && cur) {
+    if (!identityWarned) { identityWarned = true;
+      console.error('agent-server: WARNING both hello-nurse and hootie exist in config — identity rename skipped, remove one by hand'); }
+    return false;
+  }
+  if (!old) return !!cur;
+  config.agents.hootie = { ...old, name: 'Hootie' };
+  delete config.agents['hello-nurse'];
+  saveConfig();
+  console.error('agent-server: identity renamed hello-nurse -> hootie (same token, name Hootie)');
+  return true;
+}
+function renameIdentityInState(v) { // -> count of exact strings renamed
+  if (v === 'hello-nurse') return 1;
+  if (Array.isArray(v)) {
+    let n = 0;
+    for (let i = 0; i < v.length; i++) {
+      if (v[i] === 'hello-nurse') { v[i] = 'hootie'; n++; }
+      else if (v[i] === 'Hello nurse') { v[i] = 'Hootie'; n++; }
+      else n += renameIdentityInState(v[i]);
+    }
+    return n;
+  }
+  if (v && typeof v === 'object') {
+    let n = 0;
+    for (const k of Object.keys(v)) {
+      const nk = k === 'hello-nurse' ? 'hootie' : k === 'Hello nurse' ? 'Hootie' : k;
+      if (nk !== k) { v[nk] = v[k]; delete v[k]; n++; }
+      if (v[nk] === 'hello-nurse') { v[nk] = 'hootie'; n++; }
+      else if (v[nk] === 'Hello nurse') { v[nk] = 'Hootie'; n++; }
+      else n += renameIdentityInState(v[nk]);
+    }
+    return n;
+  }
+  return 0;
+}
+if (migrateIdentityConfig()) {
+  const renamed = renameIdentityInState(state);
+  if (renamed) {
+    state.audit.push({ seq: state.audit.length + 1, at: new Date().toISOString(),
+      event: 'identity_renamed', actor: 'hootie',
+      detail: `hello-nurse -> hootie (Erin 2026-12-23); ${renamed} history references re-attributed, same token` });
+    console.error(`agent-server: ${renamed} history references re-attributed to hootie`);
+  }
+}
 // Tokens-saved total is measured reports only (Erin 2026-12-20: remove
 // the 5M guesstimate seed). The seed was a server constant, never
 // persisted in data.json, so removing it loses no measured reports:
@@ -491,7 +563,7 @@ function save() {
     return false;
   }
 }
-function reloadConfig() { config = loadJson(CONFIG_PATH, config, false, shapeConfig); }
+function reloadConfig() { config = loadJson(CONFIG_PATH, config, false, shapeConfig); migrateIdentityConfig(); }
 save(); // round AX: logs loud + serves from memory if this fails
 
 // Env-tunable positive int (rounds AU/AV/BA): a bogus override
@@ -678,12 +750,15 @@ function spectator(req) {
   let parts;
   try { parts = Buffer.from(raw.slice(COOKIE.length + 1), 'base64url').toString().split('.'); }
   catch { return null; }
-  const [id, exp, sig] = parts;
-  if (!id || !exp || !sig || Number(exp) < Date.now() / 1000) return null;
+  const [rawId, exp, sig] = parts;
+  if (!rawId || !exp || !sig || Number(exp) < Date.now() / 1000) return null;
+  // Pre-rename cookies carry hello-nurse; the signature covers that id
+  // string, so verify as written, then resolve to hootie (same token).
+  const id = rawId === 'hello-nurse' && own(config.agents, 'hootie') ? 'hootie' : rawId;
   const agent = own(config.agents, id);
   const key = id === 'admin' ? config.adminTokenHash : agent && agent.tokenHash;
   if (!key) return null; // token revoked / agent removed
-  const want = signCookie(id, exp, key);
+  const want = signCookie(rawId, exp, key);
   if (!hashEq(sig, want)) return null;
   const role = id === 'admin' ? 'admin' : agent.role;
   return { id, name: id === 'admin' ? 'Human admin' : agent.name, role,
@@ -807,7 +882,7 @@ function loginHtml(next, error) {
 <title>Clubhouse — sign in</title><link rel="stylesheet" href="/ui.css">
 <body><main class="login-wrap"><section class="login-card">
 <h1>● Clubhouse</h1>
-<p>Sign in with your human token to talk with Hello nurse + Dr Useful,
+<p>Sign in with your human token to talk with Hootie + Dr Useful,
 feed the task board, and work the gate. Spectator/agent tokens sign in
 read-only. Your token is posted once, never put in a URL, and this
 browser gets an HttpOnly cookie.</p>
@@ -1215,7 +1290,7 @@ function searchTerms(q) { // -> {terms} | {error}
   return { terms };
 }
 const AUDIT_EVENTS = new Set(['claim_expired', 'claim_released',
-  'claim_revoked', 'gate_opened', 'gate_paused', 'lock_acquired',
+  'claim_revoked', 'gate_opened', 'gate_paused', 'identity_renamed', 'lock_acquired',
   'lock_expired', 'lock_released', 'lock_renewed', 'lock_revoked',
   'note_added', 'push_reported', 'room_created', 'run_finished',
   'run_interrupted', 'run_started', 'run_stopped', 'run_timeout',
@@ -1550,7 +1625,7 @@ function auditHtml(entries) {
 <link rel="stylesheet" href="/ui.css"><body><main class="page">
 <h1>Audit log — receipts</h1>
 <p>Append-only. Who claimed what, who pushed what, when locks changed hands.
-Filter with <code>?lane=pluto&amp;agent=hello-nurse&amp;event=push_reported&amp;since=2026-12-18</code>
+Filter with <code>?lane=pluto&amp;agent=hootie&amp;event=push_reported&amp;since=2026-12-18</code>
 (JSON at <code>/audit</code>). <a href="/standup/today">← Standup</a></p>
 <table>
 <tr><th>#</th><th>When</th><th>Event</th><th>Who</th><th>Lane</th><th>SHA</th><th>Intent / detail</th></tr>
@@ -1590,7 +1665,7 @@ function auditQuery(url, forceEvent) {
   if (event && !AUDIT_EVENTS.has(event))
     return { error: 'event must be a known audit event (e.g. push_reported)' };
   if (agent && !actorIdOk(agent.toLowerCase()))
-    return { error: 'agent must be an agent id (e.g. hello-nurse)' };
+    return { error: 'agent must be an agent id (e.g. hootie)' };
   // Round BL: ?agent=HELLO-NURSE validated (lowercased check) then
   // filtered case-sensitively — an empty list reading as no receipts.
   const agentId = agent ? agent.toLowerCase() : agent;
@@ -1613,7 +1688,7 @@ function auditQuery(url, forceEvent) {
     if (m[1] === 'lane' && !laneOf(m[2]))
       return { error: 'lane: must be a slug (e.g. lane:pluto)' };
     if (m[1] === 'actor' && !actorIdOk(m[2]))
-      return { error: 'actor: must be an agent id (e.g. actor:hello-nurse)' };
+      return { error: 'actor: must be an agent id (e.g. actor:hootie)' };
     if (m[1] === 'sha' && !/^[0-9a-f]{1,40}$/.test(m[2]))
       return { error: 'sha: must be hex (e.g. sha:3116cf7)' };
   }
