@@ -48,6 +48,8 @@ turn-based play and spectating, and curl can drive everything.
 | `GET /health` | anyone | liveness, paused?, games |
 | `GET /whoami` | token | identity + gate state |
 | `POST /presence` | agent | heartbeat; extends claims/locks only while gate open (round AP) |
+| `POST /activity` | agent/human | worker checklist step `{label≤160,worker≤80,status:started\|working\|done\|blocked\|failed,lane?,taskId?}`; one tiny POST per step, no streaming/logs, newest 500 kept, identical step <60s dedupes, does not extend claims |
+| `GET /activity?limit=&agent=` | token | newest activity steps + total |
 | `GET /events` | token | SSE: `message`, `session`, `gate` events |
 | `GET /rooms` | token | rooms you may see |
 | `GET/POST /rooms/:id/messages` | allowlisted / spectator read | threaded discussion (`thread` field) |

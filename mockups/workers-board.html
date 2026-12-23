@@ -32,12 +32,17 @@ border-radius:11px;padding:.65rem .75rem}
 .meta{color:var(--muted);font-size:.84rem;margin-top:.3rem}
 .doing{margin-top:.35rem}.lock{color:var(--muted)}.blocked{color:var(--warn)}
 .cd{color:var(--turq);font-weight:700;font-variant-numeric:tabular-nums}
+.group{margin-top:.55rem;font-size:.72rem;font-weight:800;letter-spacing:.08em;color:var(--muted)}
+.timeline{margin-top:.25rem;border-left:2px solid var(--line);padding-left:.55rem}
+.step{display:flex;gap:.45rem;padding:.14rem .35rem;border-radius:6px;color:var(--muted)}
+.step.current{background:rgba(64,224,208,.13);color:var(--text)}
+.step.done{color:var(--text)}.step .mark{color:var(--turq)}
 </style></head><body><div class="wrap">
 <p class="muted">Preview with sample data — real panel lives in the clubhouse, top of the side column + Workers mobile tab.</p>
 <section class="panel">
 <div class="head"><h1>Workers</h1><span class="muted" id="summary"></span></div>
 <p class="muted">Live claims, lane locks, last action — from the board already loaded.
-No extra polling, no log streaming, no tokens. “Working” = holding a claim or lock.</p>
+Activity checklist steps merge with claims/locks/audit. No streaming, no logs, one tiny heartbeat per step.</p>
 <div class="filters" id="filters"></div>
 <div class="cards" id="cards"></div>
 </section></div>
@@ -51,6 +56,8 @@ const workers=[
   doing:['▸ tok-ui rounds (tok-ui) — smallest steps, biggest payoff first',
          '▸ clubhouse workers board (agent-server) — this panel'],
   locks:[],cd:'58m left',plan:'plan: tok-ui rounds till Erin says stop',
+  groups:[{worker:'',steps:[['done','Started'],['done','Launched subagent to keep worker on tok-ui'],['working','Working…']]},
+          {worker:'SUBAGENT 01',steps:[['done','Started keep worker on tok-ui rounds'],['done','Read tok.md topic file'],['current','Inspected tok-ui workspace'],['done','Found TODO/FIXME markers in tok-ui']]}],
   last:'last: reported tokens saved (tok-tools) · 2m ago'},
  {name:'Erin',status:'idle',role:'human',seen:'1m ago',done:0,doing:[],locks:[],
   last:'last: fed the board (tok-ui) · 18m ago'},
@@ -94,6 +101,16 @@ function render(){
       card.appendChild(el('div','meta',w.status==='idle'
         ?'No claim or lock — seen recently, between tasks.'
         :'No claim or lock held.'));
+    for(const g of w.groups||[]){
+      if(g.worker)card.appendChild(el('div','group',g.worker));
+      const tl=el('div','timeline');
+      for(const [st,label] of g.steps){
+        const row=el('div','step '+st);
+        row.appendChild(el('span','mark',st==='done'?'✓':st==='current'?'●':'○'));
+        row.appendChild(el('span',null,label)); tl.appendChild(row);
+      }
+      card.appendChild(tl);
+    }
     if(w.plan)card.appendChild(el('div','meta',w.plan));
     if(w.blocked)card.appendChild(el('div','meta blocked',w.blocked));
     card.appendChild(el('div','meta',w.last));

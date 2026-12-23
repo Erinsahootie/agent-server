@@ -85,3 +85,29 @@ test('workers: panel wired, textContent-only, no extra fetch', () => {
   assert.match(css, /\.worker-card\.working/);
   assert.match(css, /repeat\(8,1fr\)/); // 8 mobile tabs incl. Workers
 });
+
+test('workers: activity checklist groups subagents, fresh step = working', () => {
+  const st = { ...state,
+    presence: { 'hello-nurse': ago(11 * 3600e3) },
+    tasks: [], locks: [], audit: [],
+    activity: [
+      { actor: 'hello-nurse', worker: '', label: 'Started', status: 'started', at: ago(9 * 60e3) },
+      { actor: 'hello-nurse', worker: '', label: 'Launched subagent to keep worker on tok-ui', status: 'done', at: ago(8 * 60e3) },
+      { actor: 'hello-nurse', worker: 'SUBAGENT 01', label: 'Started keep worker on tok-ui rounds', status: 'done', at: ago(7 * 60e3) },
+      { actor: 'hello-nurse', worker: 'SUBAGENT 01', label: 'Read tok.md topic file', status: 'done', at: ago(6 * 60e3) },
+      { actor: 'hello-nurse', worker: 'SUBAGENT 01', label: 'Inspected tok-ui workspace', status: 'working', at: ago(30e3) },
+      { actor: 'dr-useful', worker: '', label: 'old step', status: 'working', at: ago(60 * 60e3) },
+    ] };
+  const { workers } = workerBoard(st, t0);
+  const hootie = workers.find(w => w.id === 'hello-nurse');
+  assert.strictEqual(hootie.status, 'working'); // fresh step, no claim/lock, stale presence
+  assert.deepStrictEqual(hootie.timeline.groups.map(g => g.worker), ['', 'SUBAGENT 01']);
+  const sub = hootie.timeline.groups[1].items;
+  assert.strictEqual(sub[sub.length - 1].label, 'Inspected tok-ui workspace');
+  assert.strictEqual(sub[sub.length - 1].current, true);
+  assert.strictEqual(sub[0].current, false);
+  const dr = workers.find(w => w.id === 'dr-useful');
+  assert.strictEqual(dr.timeline.active, false); // hour-old working step is not live
+  assert.match(css, /\.worker-step\.current/);
+  assert.match(js, /'activity'/); // SSE type wired
+});

@@ -3,7 +3,7 @@
 // gated by humans. Node stdlib only — runs in sandbox and on Joel's box.
 // Config (humans edit via admin.js): config.json {adminTokenHash, agents:{id:{name,role,tokenHash}}}
 // State: data.json {gate:{paused}, rooms:{}, messages:[], sessions:{}, presence:{},
-//                   tasks:{}, locks:{}, standup:[], audit:[], savings:[], notes:[], scores:[], createdAt,
+//                   tasks:{}, locks:{}, standup:[], audit:[], activity:[], savings:[], notes:[], scores:[], createdAt,
 //                   lastRun:{...run, output tail} — last Run verdict survives reload + restart (round R)}
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
@@ -149,7 +149,7 @@ function shapeState(v) {
       else problems.push(`${k}.${id} is not a ${k === 'presence' ? 'timestamp' : 'record'} (dropped)`);
     }
   }
-  for (const k of ['messages', 'standup', 'audit', 'savings', 'notes', 'scores']) {
+  for (const k of ['messages', 'standup', 'audit', 'activity', 'savings', 'notes', 'scores']) {
     if (k in v && !Array.isArray(v[k])) problems.push(`${k} is not an array (reset empty)`);
     const list = Array.isArray(v[k]) ? v[k] : [];
     out[k] = list.filter(isObj);
@@ -305,6 +305,18 @@ function shapeState(v) {
     problems.push('audit seq renumbered to position (was duplicated/gapped)');
     out.audit.forEach((e, i) => { e.seq = i + 1; });
   }
+  repairList('activity', e => { const f = [];
+    strField(e, 'id', '', f); strField(e, 'actor', 'unknown', f);
+    strField(e, 'worker', '', f); strField(e, 'label', '', f);
+    if (!['started','working','done','blocked','failed'].includes(e.status)) {
+      if ('status' in e && e.status != null) f.push('status'); e.status = 'working'; }
+    strOrNull(e, 'lane', f); strOrNull(e, 'taskId', f);
+    strField(e, 'at', '', f);
+    bad(`activity ${e.id || '(no id)'}`, f); return !!e.label; });
+  if (out.activity.length > 500) {
+    problems.push(`activity trimmed to newest 500 (was ${out.activity.length})`);
+    out.activity = out.activity.slice(-500);
+  }
   repairList('notes', n => { const f = [];
     strField(n, 'id', '', f); strOrNull(n, 'title', f);
     strField(n, 'body', '', f); strField(n, 'author', 'unknown', f);
@@ -413,6 +425,7 @@ let state = loadJson(DATA_PATH, null, true, shapeState, true) || { gate: { pause
 // agents discuss who does what; humans feed the board). Migrate old data.
 state.tasks = state.tasks || {}; state.locks = state.locks || {}; state.standup = state.standup || [];
 state.audit = state.audit || []; // append-only receipts; agents cannot edit it
+state.activity = state.activity || []; // worker checklist heartbeats, newest 500
 state.savings = state.savings || []; // tok-tool tokens-saved reports (Erin 2026-12-19)
 state.notes = state.notes || []; // shared notes pool (Dr Useful proposed, Erin approved 2026-12-19)
 state.scores = state.scores || []; // completion scoreboard updates (Erin 2026-12-20)
@@ -1862,6 +1875,7 @@ function uiState(me) {
     locks: Object.values(state.locks).map(lockView),
     standup: standupSummary(now().slice(0, 10)),
     audit: state.audit.slice(-200), auditTotal: state.audit.length,
+    activity: state.activity.slice(-200), activityTotal: state.activity.length,
     sessions: Object.values(state.sessions)
       .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
       .map(x => ({ id: x.id, game: x.game, seed: x.seed, room: x.room, seats: x.seats,
@@ -2454,6 +2468,56 @@ const server = http.createServer(async (req, res) => {
       save();
       return send(res, 200, { presence: state.presence,
                               paused: state.gate.paused, extended });
+    }
+    if (url.pathname === '/activity') {
+      // Worker activity checklist (Erin 2026-12-23): one tiny POST
+      // per step, like the subagent checklist in chat — no streaming,
+      // no logs. Capped label/worker, newest 500 kept, identical
+      // heartbeat within a minute dedupes. Does not extend claims.
+      if (req.method === 'GET') {
+        const dup = unknownParam(url, ['limit', 'agent']);
+        if (dup) return send(res, 400, { error: dup });
+        const lim = limitParam(url, 50, 200);
+        if (lim == null) return send(res, 400, { error: 'limit must be an integer' });
+        const agent = url.searchParams.get('agent');
+        const all = agent ? state.activity.filter(e => e.actor === agent) : state.activity;
+        return send(res, 200, { activity: all.slice(-lim), total: all.length });
+      }
+      if (req.method !== 'POST')
+        return send(res, 405, { error: 'activity is GET or POST' }, { allow: 'GET, POST' });
+      if (me.role === 'spectator')
+        return send(res, 403, { error: 'spectators watch; agents report activity' });
+      const b = await body(req);
+      const unknown = unknownField(b, ['label', 'worker', 'status', 'lane', 'taskId']);
+      if (unknown) return send(res, 400, { error: unknown });
+      const label = typeof b.label === 'string' ? b.label.trim() : '';
+      if (!label || label.length > 160)
+        return send(res, 400, { error: 'label string required (160 chars max)' });
+      const worker = b.worker == null ? '' :
+        (typeof b.worker === 'string' ? b.worker.trim() : null);
+      if (worker == null || worker.length > 80)
+        return send(res, 400, { error: 'worker string required (80 chars max)' });
+      const status = b.status == null ? 'working' : b.status;
+      if (!['started','working','done','blocked','failed'].includes(status))
+        return send(res, 400, { error: 'status must be started|working|done|blocked|failed' });
+      const laneR = laneField(b);
+      if (laneR.error) return send(res, 400, { error: laneR.error });
+      if (b.taskId != null && (typeof b.taskId !== 'string' || b.taskId.length > 64))
+        return send(res, 400, { error: 'taskId string required (64 chars max)' });
+      state.presence[me.id] = now();
+      const last = state.activity[state.activity.length - 1];
+      if (last && last.actor === me.id && last.worker === worker &&
+          last.label === label && last.status === status &&
+          Date.now() - Date.parse(last.at || 0) < 60000) {
+        save();
+        return send(res, 200, { activity: last, deduped: true });
+      }
+      const entry = { id: id('a'), actor: me.id, worker, label, status,
+                      lane: laneR.lane || null, taskId: b.taskId || null, at: now() };
+      state.activity.push(entry);
+      if (state.activity.length > 500) state.activity = state.activity.slice(-500);
+      save(); broadcast('activity', entry);
+      return send(res, 201, { activity: entry, deduped: false });
     }
     if (url.pathname === '/events') { // SSE spectating / live feed
       // Round AW: GET-only like /ui/events — a POST used to open a

@@ -210,6 +210,12 @@ function sortPresence(presence) {
 // tokens. Honest labels: "working" means a live claim or lock is
 // held, not that a model is thinking this second; presence alone
 // is "idle" (seen <1h) or "away". Spectators are not workers.
+// Activity checklist (Erin 2026-12-23): tiny heartbeat steps
+// (POST /activity, one per step, no streaming/logs) merge with
+// audit receipts into a per-worker checklist, grouped by worker
+// label (e.g. SUBAGENT 01). A fresh started/working step counts
+// as working even without a claim/lock — that was the "away
+// while a subagent runs" hole.
 const WORKER_EVENT_LABELS = {
   task_claimed: 'claimed a task', task_completed: 'completed a task',
   task_created: 'fed the board', claim_released: 'released a claim',
@@ -230,6 +236,35 @@ function workerEventLabel(event) {
   return WORKER_EVENT_LABELS[event] ||
     String(event || 'did something').replace(/_/g, ' ');
 }
+function workerTimeline(st, actor, nowMs) {
+  const items = [];
+  for (const e of (st && st.activity) || [])
+    if (e && e.actor === actor && e.label)
+      items.push({ at: e.at || '', worker: e.worker || '', label: e.label,
+                   status: e.status || 'working', lane: e.lane || null, kind: 'activity' });
+  for (const e of (st && st.audit) || [])
+    if (e && e.actor === actor)
+      items.push({ at: e.at || '', worker: '', kind: 'audit', lane: e.lane || null,
+                   label: workerEventLabel(e.event) + (e.lane ? ` (${e.lane})` : ''),
+                   status: /completed|reported|finished/.test(e.event || '') ? 'done' : 'working' });
+  items.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+  // Checklist view: newest 8 steps, grouped by worker label in
+  // first-seen order; only the newest step overall can be current.
+  const tail = items.slice(-8);
+  const groups = [], byWorker = new Map();
+  tail.forEach((item, i) => {
+    const key = item.worker || '';
+    if (!byWorker.has(key)) { const g = { worker: key, items: [] };
+      byWorker.set(key, g); groups.push(g); }
+    byWorker.get(key).items.push({ ...item, current: i === tail.length - 1 &&
+      (item.status === 'working' || item.status === 'started') &&
+      nowMs - Date.parse(item.at || 0) < 15 * 60e3 });
+  });
+  const last = items[items.length - 1] || null;
+  const active = !!last && (last.status === 'working' || last.status === 'started') &&
+    nowMs - Date.parse(last.at || 0) < 15 * 60e3;
+  return { groups, last, active };
+}
 function workerBoard(st, nowMs) {
   const roster = ((st && st.roster) || [])
     .filter(p => p && p.id && p.role !== 'spectator');
@@ -243,7 +278,8 @@ function workerBoard(st, nowMs) {
     const claimed = tasks.filter(t => t && t.status === 'claimed' && t.claimedBy === p.id);
     const held = locks.filter(l => l && l.holder === p.id);
     const fresh = presenceFreshness(presence[p.id], nowMs);
-    const status = (claimed.length || held.length) ? 'working'
+    const timeline = workerTimeline(st, p.id, nowMs);
+    const status = (claimed.length || held.length || timeline.active) ? 'working'
       : (fresh === 'fresh' || fresh === 'recent') ? 'idle' : 'away';
     let lastAudit = null;
     for (let i = audit.length - 1; i >= 0; i--)
@@ -255,7 +291,7 @@ function workerBoard(st, nowMs) {
       doneToday: tasks.filter(t => t && t.status === 'done' &&
         t.completedBy === p.id &&
         String(t.completedAt || '').startsWith(today)).length,
-      lastAudit, plan: plan ? (plan.plan || '') : '',
+      lastAudit, timeline, plan: plan ? (plan.plan || '') : '',
       blockers: (standup.blockers || [])
         .filter(b => b && b.from === p.id).map(b => b.blocker),
     };
@@ -1107,6 +1143,8 @@ function renderWorkers() {
     w.lastAudit && [w.lastAudit.seq, w.lastAudit.event,
       w.lastAudit.lane, fmtAgo(w.lastAudit.at, nowMs)],
     w.plan, w.blockers,
+    w.timeline.groups.map(g => [g.worker, g.items.map(i =>
+      [i.at, i.label, i.status, i.current, fmtAgo(i.at, nowMs)])]),
   ]));
   if (sig === workersSig) return;
   workersSig = sig;
@@ -1146,6 +1184,20 @@ function renderWorkers() {
       card.appendChild(el('div', 'meta',
         w.status === 'idle' ? 'No claim or lock — seen recently, between tasks.'
                             : 'No claim or lock held.'));
+    for (const g of w.timeline.groups) {
+      if (g.worker) card.appendChild(el('div', 'worker-group', g.worker));
+      const list = el('div', 'worker-timeline');
+      for (const item of g.items) {
+        const row = el('div', 'worker-step ' + item.status + (item.current ? ' current' : ''));
+        row.appendChild(el('span', 'worker-step-mark',
+          item.status === 'done' ? '✓' : item.current ? '●' :
+          item.status === 'blocked' || item.status === 'failed' ? '!' : '○'));
+        row.appendChild(el('span', 'worker-step-label', item.label));
+        row.appendChild(el('span', 'worker-step-ago', fmtAgo(item.at, nowMs)));
+        list.appendChild(row);
+      }
+      card.appendChild(list);
+    }
     if (w.plan) card.appendChild(el('div', 'meta', `plan: ${w.plan}`));
     for (const b of w.blockers)
       card.appendChild(el('div', 'meta worker-blocker', `blocked: ${b}`));
@@ -2143,7 +2195,7 @@ load(false).then(() => {
     const es = new EventSource('/ui/events');
     es.onopen = () => { $('live').textContent = 'live · SSE'; };
     es.onerror = () => { $('live').textContent = 'polling'; };
-    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'session', 'push', 'savings', 'run', 'note', 'score'])
+    for (const type of ['message', 'task', 'lock', 'gate', 'standup', 'audit', 'activity', 'session', 'push', 'savings', 'run', 'note', 'score'])
       es.addEventListener(type, scheduleLoad);
   } catch { $('live').textContent = 'polling'; }
   setInterval(() => load(true).catch(() => {}), 15000);

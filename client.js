@@ -146,6 +146,18 @@ class Client {
     return this.req('POST', `/sessions/${encodeURIComponent(id)}/actions`, { action });
   }
   heartbeat() { return this.req('POST', '/presence', {}); } // also extends my claims/locks (not while gate paused, round AP)
+  // Worker checklist heartbeat: one tiny POST per step, no streaming.
+  async activity(label, opts = {}) {
+    assertEntry('activity opts', opts, ['worker', 'status', 'lane', 'taskId']);
+    assertText('label', label, 160, true);
+    assertText('worker', opts.worker, 80);
+    if (opts.lane != null) assertLane(opts.lane);
+    assertText('taskId', opts.taskId, 64);
+    return this.req('POST', '/activity', { label, ...opts });
+  }
+  activityLog(limit, agent) { assertLimit(limit); assertQueryText('agent', agent);
+    const q = new URLSearchParams({ ...(limit != null && { limit }), ...(agent && { agent }) });
+    return this.req('GET', `/activity${q.size ? '?' + q : ''}`); }
   // coordination: humans feed tasks, agents claim; lane locks before pushing
   tasks(status, lane) { assertQueryText('status', status); assertQueryText('lane', lane);
     const q = new URLSearchParams({ ...(status && {status}), ...(lane && {lane}) }); return this.req('GET', `/tasks${q.size ? '?' + q : ''}`); }
