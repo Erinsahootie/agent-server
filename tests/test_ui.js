@@ -964,7 +964,7 @@ test('ui: mobile tabs badge unread + awaiting approval (round X)', () => {
   // pill's inline-block so zero hides.
   assert.match(html, /data-tab="chat"[^>]*>Rooms <span class="tab-badge" hidden>/);
   assert.match(html, /data-tab="today"[^>]*>Today <span class="tab-badge warn" hidden>/);
-  assert.strictEqual((html.match(/class="tab-badge/g) || []).length, 4);
+  assert.strictEqual((html.match(/class="tab-badge/g) || []).length, 5); // +Workers working count
   assert.match(js, /setTabBadge\('chat', total, 'Rooms'/);
   assert.match(js, /setTabBadge\('today', awaitingApprovalCount\(state\.sessions\), 'Today'/);
   assert.match(css, /\.tab-badge\[hidden\]\{display:none\}/);

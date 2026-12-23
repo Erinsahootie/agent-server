@@ -23,6 +23,7 @@
 
 <nav class="mobile-tabs" aria-label="Clubhouse sections">
   <button type="button" data-tab="chat" class="active">Rooms <span class="tab-badge" hidden></span></button>
+  <button type="button" data-tab="workers">Workers <span class="tab-badge" hidden></span></button>
   <button type="button" data-tab="board">Board <span class="tab-badge warn" hidden></span></button>
   <button type="button" data-tab="today">Today <span class="tab-badge warn" hidden></span></button>
   <button type="button" data-tab="run">Run</button>
@@ -82,6 +83,14 @@
   </section>
 
   <aside class="side">
+    <section class="panel workers-panel" data-panel="workers" aria-label="Workers">
+      <div class="panel-head"><h2>Workers</h2><span id="workers-summary" class="muted panel-summary">who is doing what</span></div>
+      <p class="muted">Live claims, lane locks, last action — from the board
+        already loaded. No extra polling, no log streaming, no tokens.
+        “Working” = holding a claim or lock.</p>
+      <div id="workers" class="cards"></div>
+    </section>
+
     <section class="panel run-panel" data-panel="run" aria-label="Run on the box">
       <div class="panel-head"><h2>Run on the box</h2><span class="muted">erin.sh</span></div>
       <p class="muted">Pick a repo, pick an action — it runs on Joel's box.

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clubhouse Workers — preview</title>
+<style>
+:root{--blue:#0339F8;--indigo:#3C40C6;--violet:#8F00FF;--turq:#40E0D0;--depth:#4B0082;
+--bg:#101014;--panel:#1A1A21;--panel2:#23232C;--line:#2E2E38;--text:#F4F4F8;--muted:#BEBEC9;--warn:#E5C07B}
+*{box-sizing:border-box}body{margin:0;padding:1rem;color:var(--text);
+font-family:"Tok Mono",ui-monospace,Menlo,Consolas,monospace;
+background:radial-gradient(900px 420px at 12% -8%,rgba(143,0,255,.34),transparent 60%),
+radial-gradient(800px 420px at 92% -10%,rgba(64,224,208,.20),transparent 58%),
+linear-gradient(180deg,var(--panel),var(--bg));min-height:100dvh}
+.wrap{max-width:560px;margin:0 auto}
+.panel{background:linear-gradient(180deg,var(--panel2),var(--panel));border:1px solid rgba(143,0,255,.45);
+border-radius:14px;padding:1rem}
+.head{display:flex;justify-content:space-between;gap:.75rem;align-items:baseline;flex-wrap:wrap}
+h1{font-size:1.1rem;margin:0}.muted{color:var(--muted);font-size:.86rem}
+.filters{display:flex;gap:.45rem;flex-wrap:wrap;margin:.8rem 0}
+button{font:inherit;border:1px solid var(--line);background:var(--panel2);color:var(--text);
+border-radius:999px;padding:.35rem .8rem;cursor:pointer}
+button.active{border-color:var(--turq);background:var(--indigo)}
+.cards{display:grid;gap:.6rem}
+.card{border:1px solid var(--line);border-left:4px solid var(--line);background:var(--panel);
+border-radius:11px;padding:.65rem .75rem}
+.card.working{border-left-color:var(--turq)}.card.idle{border-left-color:var(--violet)}
+.card.away{opacity:.72}
+.top{display:flex;justify-content:space-between;gap:.7rem}
+.badge{border:1px solid var(--line);border-radius:999px;padding:.08rem .48rem;font-size:.78rem}
+.badge.working{background:var(--turq);color:#101014;font-weight:700;border-color:var(--turq)}
+.badge.idle{border-color:var(--violet)}.badge.away{color:var(--muted)}
+.dot.working{color:var(--turq)}.dot.idle{color:var(--violet)}.dot.away{color:var(--muted)}
+.meta{color:var(--muted);font-size:.84rem;margin-top:.3rem}
+.doing{margin-top:.35rem}.lock{color:var(--muted)}.blocked{color:var(--warn)}
+.cd{color:var(--turq);font-weight:700;font-variant-numeric:tabular-nums}
+</style></head><body><div class="wrap">
+<p class="muted">Preview with sample data — real panel lives in the clubhouse, top of the side column + Workers mobile tab.</p>
+<section class="panel">
+<div class="head"><h1>Workers</h1><span class="muted" id="summary"></span></div>
+<p class="muted">Live claims, lane locks, last action — from the board already loaded.
+No extra polling, no log streaming, no tokens. “Working” = holding a claim or lock.</p>
+<div class="filters" id="filters"></div>
+<div class="cards" id="cards"></div>
+</section></div>
+<script>
+const workers=[
+ {name:'Dr Useful',status:'working',seen:'12m ago',done:1,
+  doing:['▸ pluto-android round 6 (pluto-android) — black canvas paint fix'],
+  locks:['🔒 pluto-android — round 6 paint'],cd:'3h 41m left',
+  blocked:'blocked: black canvas (sample)',last:'last: took a lane lock (pluto-android) · 12m ago'},
+ {name:'Hootie',status:'working',seen:'just now',done:2,
+  doing:['▸ tok-ui rounds (tok-ui) — smallest steps, biggest payoff first',
+         '▸ clubhouse workers board (agent-server) — this panel'],
+  locks:[],cd:'58m left',plan:'plan: tok-ui rounds till Erin says stop',
+  last:'last: reported tokens saved (tok-tools) · 2m ago'},
+ {name:'Erin',status:'idle',role:'human',seen:'1m ago',done:0,doing:[],locks:[],
+  last:'last: fed the board (tok-ui) · 18m ago'},
+ {name:'Joel',status:'away',role:'human',seen:'3h ago',done:0,doing:[],locks:[],
+  last:'last: opened the gate · 3h ago'},
+];
+let filter='all';
+const counts={working:2,idle:1,away:1};
+document.getElementById('summary').textContent=
+ '2 working · 1 idle · 1 away · 3 claimed · 8 open · 1 lock · 3 done today';
+const fbox=document.getElementById('filters');
+for(const f of ['all','working','idle','away']){
+  const b=document.createElement('button');b.type='button';
+  b.textContent=f==='all'?'All':f[0].toUpperCase()+f.slice(1)+' ('+counts[f]+')';
+  b.className=f===filter?'active':'';
+  b.onclick=()=>{filter=f;render();};
+  fbox.appendChild(b);
+}
+function el(tag,cls,text){const e=document.createElement(tag);
+  if(cls)e.className=cls;if(text)e.textContent=text;return e;}
+function render(){
+  for(const b of fbox.children)
+    b.className=(b.textContent.toLowerCase().startsWith(filter)?'active':'');
+  const box=document.getElementById('cards');box.textContent='';
+  for(const w of workers){
+    if(filter!=='all'&&w.status!==filter)continue;
+    const card=el('article','card '+w.status);
+    const top=el('div','top');
+    const name=el('b');name.appendChild(el('span','dot '+w.status,'● '));
+    name.appendChild(el('span',null,w.name));top.appendChild(name);
+    top.appendChild(el('span','badge '+w.status,
+      w.status+(w.role?' · '+w.role:'')));
+    card.appendChild(top);
+    card.appendChild(el('div','meta','last seen '+w.seen+
+      (w.done?' · '+w.done+' done today':'')));
+    for(const d of w.doing){const l=el('div','doing',d+' ');
+      l.appendChild(el('span','cd',w.cd));card.appendChild(l);}
+    for(const d of w.locks){const l=el('div','doing lock',d+' ');
+      l.appendChild(el('span','cd',w.cd));card.appendChild(l);}
+    if(!w.doing.length&&!w.locks.length)
+      card.appendChild(el('div','meta',w.status==='idle'
+        ?'No claim or lock — seen recently, between tasks.'
+        :'No claim or lock held.'));
+    if(w.plan)card.appendChild(el('div','meta',w.plan));
+    if(w.blocked)card.appendChild(el('div','meta blocked',w.blocked));
+    card.appendChild(el('div','meta',w.last));
+    box.appendChild(card);
+  }
+}
+render();
+</script></body></html>

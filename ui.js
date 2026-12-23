@@ -202,6 +202,86 @@ function sortPresence(presence) {
     .sort((a, b) => key(b.at) - key(a.at) || String(a.id).localeCompare(String(b.id)));
 }
 /* presence-freshness:end */
+/* workers-board:start */
+// Workers board (Erin 2026-12-22): who is doing what, at a glance,
+// derived ONLY from state the page already loaded (roster, presence,
+// task claims, lane locks, last audit receipts, today's standup) —
+// no extra fetch, no polling, no log streaming, so it costs no
+// tokens. Honest labels: "working" means a live claim or lock is
+// held, not that a model is thinking this second; presence alone
+// is "idle" (seen <1h) or "away". Spectators are not workers.
+const WORKER_EVENT_LABELS = {
+  task_claimed: 'claimed a task', task_completed: 'completed a task',
+  task_created: 'fed the board', claim_released: 'released a claim',
+  claim_revoked: 'had a claim revoked', claim_expired: 'claim expired',
+  lock_acquired: 'took a lane lock', lock_renewed: 'renewed a lock',
+  lock_released: 'released a lock', lock_revoked: 'had a lock revoked',
+  lock_expired: 'lock expired', push_reported: 'reported a push',
+  tokens_saved: 'reported tokens saved', note_added: 'added a note',
+  score_updated: 'updated a score', run_started: 'started a box run',
+  run_finished: 'box run finished', run_failed: 'box run failed',
+  run_stopped: 'stopped a box run', run_timeout: 'box run timed out',
+  run_interrupted: 'box run interrupted', gate_opened: 'opened the gate',
+  gate_paused: 'paused the gate', room_created: 'created a room',
+  session_created: 'created a game session',
+  session_approved: 'approved a game session',
+};
+function workerEventLabel(event) {
+  return WORKER_EVENT_LABELS[event] ||
+    String(event || 'did something').replace(/_/g, ' ');
+}
+function workerBoard(st, nowMs) {
+  const roster = ((st && st.roster) || [])
+    .filter(p => p && p.id && p.role !== 'spectator');
+  const people = roster.length ? roster
+    : Object.keys((st && st.presence) || {}).map(id => ({ id, name: id, role: 'agent' }));
+  const tasks = (st && st.tasks) || [], locks = (st && st.locks) || [];
+  const audit = (st && st.audit) || [], presence = (st && st.presence) || {};
+  const standup = (st && st.standup) || {};
+  const today = standup.date || new Date(nowMs).toISOString().slice(0, 10);
+  const workers = people.map(p => {
+    const claimed = tasks.filter(t => t && t.status === 'claimed' && t.claimedBy === p.id);
+    const held = locks.filter(l => l && l.holder === p.id);
+    const fresh = presenceFreshness(presence[p.id], nowMs);
+    const status = (claimed.length || held.length) ? 'working'
+      : (fresh === 'fresh' || fresh === 'recent') ? 'idle' : 'away';
+    let lastAudit = null;
+    for (let i = audit.length - 1; i >= 0; i--)
+      if (audit[i] && audit[i].actor === p.id) { lastAudit = audit[i]; break; }
+    const plan = (standup.plans || []).find(x => x && x.agent === p.id) || null;
+    return {
+      id: p.id, name: p.name || p.id, role: p.role || 'agent', status,
+      lastSeen: presence[p.id] || null, claimed, locks: held,
+      doneToday: tasks.filter(t => t && t.status === 'done' &&
+        t.completedBy === p.id &&
+        String(t.completedAt || '').startsWith(today)).length,
+      lastAudit, plan: plan ? (plan.plan || '') : '',
+      blockers: (standup.blockers || [])
+        .filter(b => b && b.from === p.id).map(b => b.blocker),
+    };
+  });
+  const rank = { working: 0, idle: 1, away: 2 };
+  workers.sort((a, b) => rank[a.status] - rank[b.status] ||
+    (a.role === 'agent' ? 0 : 1) - (b.role === 'agent' ? 0 : 1) ||
+    String(a.name).localeCompare(String(b.name)));
+  const counts = {
+    working: workers.filter(w => w.status === 'working').length,
+    idle: workers.filter(w => w.status === 'idle').length,
+    away: workers.filter(w => w.status === 'away').length,
+    claimed: tasks.filter(t => t && t.status === 'claimed').length,
+    open: tasks.filter(t => t && t.status === 'open').length,
+    locks: locks.length,
+    doneToday: workers.reduce((n, w) => n + w.doneToday, 0),
+  };
+  return { workers, counts };
+}
+function workersCountsLine(c) {
+  return `${c.working} working · ${c.idle} idle · ${c.away} away · ` +
+    `${c.claimed} claimed · ${c.open} open · ${c.locks} lock${c.locks === 1 ? '' : 's'} · ` +
+    `${c.doneToday} done today`;
+}
+/* workers-board:end */
+
 
 /* standup-readability:start */
 // Standup readability (2026-12-22): counts up front, blockers
@@ -867,7 +947,7 @@ function render() {
   for (const lane of state.lanes || []) {
     const o = document.createElement('option'); o.value = lane; lanes.appendChild(o);
   }
-  renderRooms(); renderMessages(); renderTasks(); renderLocks();
+  renderRooms(); renderMessages(); renderWorkers(); renderTasks(); renderLocks();
   renderScores(); renderSavings(); renderStandup(); renderSessions();
   renderNotes(true); renderAudit(true); // load/SSE/poll: search now, not debounced
 }
@@ -1006,6 +1086,77 @@ function actionButton(label, cls, fn) {
   });
   return b;
 }
+
+// Workers panel render; signature-guarded like presence so the 1s
+// ticker only rebuilds when a label actually changes (ages tick
+// by the minute, countdown spans tick in place as usual).
+let workersSig = null;
+function renderWorkers() {
+  const box = $('workers');
+  if (!box || !state) return;
+  const nowMs = Date.now();
+  const { workers, counts } = workerBoard(state, nowMs);
+  setTabBadge('workers', counts.working, 'Workers',
+    'worker with a live claim or lock', 'workers with live claims or locks');
+  const head = $('workers-summary');
+  if (head) head.textContent = workersCountsLine(counts);
+  const sig = JSON.stringify(workers.map(w => [
+    w.id, w.status, fmtAgo(w.lastSeen, nowMs), w.doneToday,
+    w.claimed.map(t => [t.id, t.title, t.lane, t.intent]),
+    w.locks.map(l => [l.lane, l.intent]),
+    w.lastAudit && [w.lastAudit.seq, w.lastAudit.event,
+      w.lastAudit.lane, fmtAgo(w.lastAudit.at, nowMs)],
+    w.plan, w.blockers,
+  ]));
+  if (sig === workersSig) return;
+  workersSig = sig;
+  clear(box);
+  if (!workers.length) {
+    box.appendChild(el('div', 'empty', 'No workers on the roster yet.'));
+    return;
+  }
+  for (const w of workers) {
+    const card = el('article', 'card worker-card ' + w.status);
+    const top = el('div', 'card-top');
+    const name = el('b', null);
+    name.appendChild(el('span', 'worker-dot ' + w.status, '● '));
+    name.appendChild(el('span', null, w.name));
+    top.appendChild(name);
+    top.appendChild(el('span', 'badge worker-' + w.status,
+      w.status + (w.role !== 'agent' ? ' · ' + w.role : '')));
+    card.appendChild(top);
+    card.appendChild(el('div', 'meta',
+      `last seen ${fmtAgo(w.lastSeen, nowMs)}` +
+      (w.doneToday ? ` · ${w.doneToday} done today` : '')));
+    for (const t of w.claimed) {
+      const line = el('div', 'worker-doing');
+      line.appendChild(el('span', null,
+        `▸ ${t.title} (${t.lane})` + (t.intent ? ` — ${t.intent}` : '') + ' '));
+      line.appendChild(countdownSpan(t.claimExpiresAt, 'Claim', nowMs));
+      card.appendChild(line);
+    }
+    for (const l of w.locks) {
+      const line = el('div', 'worker-doing lock');
+      line.appendChild(el('span', null,
+        `🔒 ${l.lane}` + (l.intent ? ` — ${l.intent}` : '') + ' '));
+      line.appendChild(countdownSpan(l.expiresAt, 'Lock', nowMs));
+      card.appendChild(line);
+    }
+    if (!w.claimed.length && !w.locks.length)
+      card.appendChild(el('div', 'meta',
+        w.status === 'idle' ? 'No claim or lock — seen recently, between tasks.'
+                            : 'No claim or lock held.'));
+    if (w.plan) card.appendChild(el('div', 'meta', `plan: ${w.plan}`));
+    for (const b of w.blockers)
+      card.appendChild(el('div', 'meta worker-blocker', `blocked: ${b}`));
+    if (w.lastAudit)
+      card.appendChild(el('div', 'meta',
+        `last: ${workerEventLabel(w.lastAudit.event)}` +
+        (w.lastAudit.lane ? ` (${w.lastAudit.lane})` : '') +
+        ` · ${fmtAgo(w.lastAudit.at, nowMs)}`));
+    box.appendChild(card);
+  }
+}
 function renderTasks() {
   setTabBadge('board', openUrgentTaskCount(state.tasks), 'Board', // round Y
     'open urgent or high task', 'open urgent or high tasks');
@@ -1129,6 +1280,7 @@ function tickLockCountdowns() {
     }
   }
   renderPresence();
+  renderWorkers();
 }
 // items: strings, or {who, text, at} — who renders bold on its
 // own so a column of plans scans by agent, not by repeated prefix.
