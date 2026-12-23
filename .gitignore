@@ -8,3 +8,5 @@ node_modules/
 *.log
 .DS_Store
 __pycache__/
+.server-update.json
+.server-update.lock/

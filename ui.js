@@ -1974,8 +1974,69 @@ function fmtElapsedMs(ms) {
     : `${Math.floor(t / 3600)}h${String(Math.floor(t % 3600 / 60)).padStart(2, '0')}m${String(t % 60).padStart(2, '0')}s`;
 }
 
+
+// Server update + health (Erin 2026-12-23): health line from
+// /ui/server-update, confirm before pull+restart, then poll until
+// the boot id changes (restarted) or the updater reports failure.
+let serverBootId = null, serverUpdatePoll = null;
+function renderServerHealth(d) {
+  const h = $('server-health'), st = $('server-update-status'), btn = $('server-update-btn');
+  if (!h) return;
+  if (!d) { h.textContent = 'health: unreachable'; h.className = 'bad'; return; }
+  serverBootId = d.bootId;
+  const health = d.health || {};
+  const up = health.uptimeSec != null ? fmtElapsedMs(health.uptimeSec * 1000) : '?';
+  h.textContent = `health: ${health.ok ? '✅ ok' : '❌ bad'} · up ${up} · gate ${health.paused ? 'paused' : 'open'} · saving ${health.persistenceOk ? 'ok' : 'FAILING'}`;
+  h.className = health.ok && health.persistenceOk ? 'ok' : 'bad';
+  const u = d.update;
+  st.textContent = u ? `last update: ${u.state}${u.detail ? ' — ' + u.detail : ''}${u.head ? ' @ ' + u.head : ''}${u.at ? ' · ' + fmtAgo(u.at, Date.now()) : ''}`
+                     : 'no update run yet';
+  st.className = u && u.state === 'failed' ? 'run-status failed'
+               : u && u.state === 'done' ? 'run-status success' : 'muted';
+  btn.disabled = !d.canUpdate || d.runRunning;
+  btn.title = !d.canUpdate ? 'human sign-in required'
+            : d.runRunning ? 'a Run job is executing — update refused until it finishes' : '';
+}
+async function loadServerUpdate() {
+  try { renderServerHealth(await api('/ui/server-update')); }
+  catch { renderServerHealth(null); }
+}
+async function pollServerUpdate(oldBoot, deadline) {
+  clearTimeout(serverUpdatePoll);
+  try {
+    const d = await api('/ui/server-update');
+    renderServerHealth(d);
+    if (d.bootId && oldBoot && d.bootId !== oldBoot) {
+      toast('✅ Clubhouse updated and restarted — reloading…');
+      setTimeout(() => location.reload(), 800);
+      return;
+    }
+    if (d.update && d.update.state === 'failed') {
+      toast('❌ Update failed — old server still running. See status line.', true);
+      return;
+    }
+  } catch {
+    const h = $('server-health');
+    if (h) { h.textContent = 'health: restarting…'; h.className = 'muted'; }
+  }
+  if (Date.now() < deadline)
+    serverUpdatePoll = setTimeout(() => pollServerUpdate(oldBoot, deadline), 2000);
+  else toast('Update still not back after 3 minutes — check the box.', true);
+}
+$('server-update-btn').addEventListener('click', async ev => {
+  if (!confirm('Install the latest clubhouse?\n\nThis git-pulls (ff-only), syntax-checks, and restarts the server. The page will disconnect briefly and reconnect itself. Refused if a Run job is executing.')) return;
+  await guardedWrite(ev.target, async () => { try {
+    const oldBoot = serverBootId;
+    await api('/ui/server-update', { method: 'POST', body: { confirm: true } });
+    $('server-update-status').textContent = '⏳ updating: pull → check → restart → health…';
+    toast('Updating clubhouse…');
+    pollServerUpdate(oldBoot, Date.now() + 180000);
+  } catch (e) { toast(e.message, true); loadServerUpdate(); } });
+});
+
 let runRepos = [], runOffset = 0, runPoll = null, runCanRun = false, runRaw = '';
 async function loadRunPanel() {
+  loadServerUpdate();
   try {
     const data = await api('/ui/run/list');
     runRepos = data.repos || []; runCanRun = !!data.canRun;
@@ -2039,7 +2100,8 @@ async function pollRun() {
       statusEl.className = 'run-status ' + (ok ? 'success' : 'failed');
     }
     if (r && r.status === 'running') runPoll = setTimeout(pollRun, 1000);
-    else if (r) scheduleLoad(); // refresh audit receipts
+    else if (r) scheduleLoad();
+    loadServerUpdate(); // refresh audit receipts
   } catch (e) { $('run-status').textContent = e.message; }
 }
 $('run-repo').addEventListener('change', () => {

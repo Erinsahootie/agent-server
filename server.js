@@ -1206,7 +1206,7 @@ const AUDIT_EVENTS = new Set(['claim_expired', 'claim_released',
   'lock_expired', 'lock_released', 'lock_renewed', 'lock_revoked',
   'note_added', 'push_reported', 'room_created', 'run_finished',
   'run_interrupted', 'run_started', 'run_stopped', 'run_timeout',
-  'score_updated', 'session_approved', 'session_created',
+  'score_updated', 'server_update_started', 'session_approved', 'session_created',
   'task_claimed', 'task_completed', 'task_created', 'tokens_saved']);
 const actorIdOk = v => /^[a-z0-9][a-z0-9._-]{0,63}$/.test(v);
 const dateParam = url => { // -> {date} | {error}; empty = today
@@ -1787,6 +1787,63 @@ async function startRun(me, b) {
   return { code: 201, run: runView(r) };
 }
 
+// ---- server self-update (Erin 2026-12-23): button in Run panel ----
+// Human cookie + CSRF only (route below), explicit confirm required,
+// refused while a Run job is executing (restart would interrupt it).
+// The updater runs outside this process (systemd-run transient unit,
+// setsid fallback) so `systemctl --user restart agent-server` cannot
+// kill it halfway. It pulls ff-only, syntax-checks, restarts, and
+// health-checks; failure before restart leaves the old server up.
+const BOOT_ID = crypto.randomBytes(8).toString('hex');
+const BOOT_AT = new Date().toISOString();
+const UPDATE_SCRIPT = envPath('AGENT_SERVER_UPDATE_SCRIPT', path.join(DIR, 'update-server.sh'));
+function serverUpdateStatus() {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(DIR, '.server-update.json'), 'utf8'));
+    if (isObj(v) && typeof v.state === 'string')
+      return { state: v.state.slice(0, 32), detail: String(v.detail || '').slice(0, 200),
+               at: String(v.at || '').slice(0, 40), head: String(v.head || '').slice(0, 40) };
+  } catch { /* never updated yet */ }
+  return null;
+}
+let updateStarting = false;
+async function startServerUpdate(me, b) {
+  const unknown = unknownField(b, ['confirm']);
+  if (unknown) return { code: 400, error: unknown };
+  if (b.confirm !== true)
+    return { code: 400, error: 'confirm:true required — this pulls and restarts the clubhouse' };
+  if (currentRun && currentRun.status === 'running')
+    return { code: 409, error: `a Run job is executing (${currentRun.repo} ${currentRun.action}) — stop it or wait, restart would interrupt it` };
+  if (updateStarting) return { code: 409, error: 'an update is already starting' };
+  updateStarting = true;
+  try {
+    const env = { ...process.env, AGENT_SERVER_DIR: DIR, AGENT_SERVER_PORT: String(PORT),
+      XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || `/run/user/${process.getuid ? process.getuid() : 1000}` };
+    const launcher = process.env.AGENT_SERVER_UPDATE_LAUNCHER || 'auto';
+    const run = (cmd, args) => new Promise((resolve, reject) =>
+      execFile(cmd, args, { env, timeout: 20000 }, (e, stdout, stderr) =>
+        e ? reject(new Error(`${cmd}: ${String(stderr || e.message).trim().slice(0, 300)}`)) : resolve(stdout)));
+    if (launcher === 'direct') {
+      const child = spawn('bash', [UPDATE_SCRIPT], { env, detached: true, stdio: 'ignore' });
+      child.unref();
+    } else {
+      try {
+        await run('systemd-run', ['--user', '--collect',
+          `--unit=agent-server-update-${Date.now()}`, '/bin/bash', UPDATE_SCRIPT]);
+      } catch (e) {
+        if (launcher === 'systemd-run') throw e;
+        const child = spawn('setsid', ['bash', UPDATE_SCRIPT], { env, detached: true, stdio: 'ignore' });
+        child.unref();
+      }
+    }
+    audit('server_update_started', me.id, { detail: 'git pull --ff-only + restart via update-server.sh' });
+    save(); broadcast('audit', {});
+    return { code: 202, update: { state: 'starting', bootId: BOOT_ID } };
+  } catch (e) {
+    return { code: 500, error: `could not start updater: ${e.message}` };
+  } finally { updateStarting = false; }
+}
+
 // ---- browser UI state / writes (cookie auth, role + CSRF checked) ----
 function uiState(me) {
   const rooms = Object.values(state.rooms).filter(r => canAccessRoom(me, r));
@@ -1794,6 +1851,9 @@ function uiState(me) {
   return {
     me: { id: me.id, name: me.name, role: me.role, canWrite: me.canWrite },
     csrf: csrfFor(me), paused: state.gate.paused,
+    server: { bootId: BOOT_ID, bootAt: BOOT_AT, update: serverUpdateStatus(),
+      health: { ok: true, paused: state.gate.paused, persistenceOk: !saveError,
+                uptimeSec: Math.floor(process.uptime()) } },
     roster: Object.entries(config.agents).map(([id, a]) =>
       ({ id, name: a.name, role: a.role || 'agent' })),
     rooms,
@@ -1856,7 +1916,9 @@ const server = http.createServer(async (req, res) => {
       const unknownQ = unknownParam(url, []); // round BL
       if (unknownQ) return send(res, 400, { error: unknownQ });
       const w = savingsSummary(0);
-      return send(res, 200, { ok: true, paused: state.gate.paused,
+      return send(res, 200, { ok: true, bootId: BOOT_ID, bootAt: BOOT_AT,
+        uptimeSec: Math.floor(process.uptime()), update: serverUpdateStatus(),
+        paused: state.gate.paused,
         persistence: { ok: !saveError }, // round AX, no path/error leak
         games: Object.keys(GAMES),
         realtimeGames: Object.keys(REALTIME_GAMES), lanes: LANES,
@@ -2036,6 +2098,14 @@ const server = http.createServer(async (req, res) => {
         addSseClient(req, res, me.id);
         return;
       }
+      if (url.pathname === '/ui/server-update' && req.method === 'GET') {
+        const unknownQ = unknownParam(url, []);
+        if (unknownQ) return send(res, 400, { error: unknownQ });
+        return send(res, 200, { bootId: BOOT_ID, bootAt: BOOT_AT, update: serverUpdateStatus(),
+                                health: { ok: true, paused: state.gate.paused, persistenceOk: !saveError, uptimeSec: Math.floor(process.uptime()) },
+                                runRunning: !!(currentRun && currentRun.status === 'running'),
+                                canUpdate: me.canWrite });
+      }
       if (url.pathname === '/ui/run/list' && req.method === 'GET') {
         const unknownQ = unknownParam(url, []); // round BL
         if (unknownQ) return send(res, 400, { error: unknownQ });
@@ -2080,6 +2150,10 @@ const server = http.createServer(async (req, res) => {
       if (!csrfOk(req, me)) return send(res, 403, { error: 'CSRF check failed — reload the clubhouse page' });
       const b = await uiBody(req);
       if (!b) return send(res, 400, { error: 'JSON body required' });
+      if (url.pathname === '/ui/server-update') {
+        const r = await startServerUpdate(me, b);
+        return send(res, r.code, r.error ? { error: r.error } : { update: r.update });
+      }
       if (url.pathname === '/ui/run') {
         const r = await startRun(me, b);
         return send(res, r.code, r.error ? { error: r.error, run: r.run || null } : { run: r.run });

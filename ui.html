@@ -96,6 +96,17 @@
       <p class="muted">Pick a repo, pick an action — it runs on Joel's box.
         GUI actions (pluto run, QEMU boots) open their window on the box screen.
         One run at a time; every run lands in audit receipts.</p>
+      <div class="server-update">
+        <div class="server-update-head"><strong>Server update</strong>
+          <span id="server-health" class="muted">health: checking…</span></div>
+        <p class="muted">Install the latest clubhouse: git pull (ff-only),
+          syntax-check, restart, health-check. Refused while a Run job is
+          executing. This page reconnects by itself.</p>
+        <div class="run-status-row">
+          <span id="server-update-status" class="muted">no update run yet</span>
+          <button id="server-update-btn" class="btn primary small" type="button" disabled>Install update &amp; restart</button>
+        </div>
+      </div>
       <label class="run-label">Repo <select id="run-repo"></select></label>
       <div id="run-actions" class="run-actions"></div>
       <div class="run-opts">

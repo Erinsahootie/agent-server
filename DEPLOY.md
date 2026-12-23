@@ -166,3 +166,14 @@ not fix an earlier failure.
   audit log matters.
 - Server stays **paused** until a human runs `gate open`; game
   sessions still need per-session human approval.
+
+### Server update button (2026-12-23)
+
+Run panel → **Server update** card shows health (ok/uptime/gate/saving,
+last update verdict) and **Install update & restart**: confirm dialog,
+refused while a Run job executes, then `update-server.sh` runs outside
+the server (systemd-run transient unit): `git pull --ff-only`,
+`node --check`, `systemctl --user restart agent-server`, health-check.
+Failure before restart leaves the old server running; log/status in
+`.server-update.log` / `.server-update.json`. Bootstrap: the button
+only exists after one manual pull+restart lands this version.

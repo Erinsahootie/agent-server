@@ -275,3 +275,8 @@ textarea:focus,input:focus,select:focus{outline:2px solid var(--turq-muted);bord
 .worker-doing{margin-top:.35rem;overflow-wrap:anywhere}
 .worker-doing.lock{color:var(--muted)}
 .worker-blocker{color:var(--warn)}
+
+.server-update{border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;margin-bottom:.8rem;background:rgba(60,64,198,.10)}
+.server-update-head{display:flex;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
+.server-update p{margin:.4rem 0}
+#server-health.ok{color:#4ade80}#server-health.bad{color:#f87171}
