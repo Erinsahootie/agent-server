@@ -337,3 +337,7 @@ carries `verdict` + `elapsedMs`.
   env overrides `MERGE_CONFLICT_HTML`, `GISTCONFLICT_HTML`,
   `GISTFALL_DIR` point at newer copies).
 - Fun later, not v1: rewrite in Tok, Pluto tab.
+
+## Licence
+
+GPL-3.0-or-later (see LICENSE). Dependencies keep their own licences.
